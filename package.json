@@ -6,15 +6,15 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --test tests/rules.test.ts",
+    "test:api": "node --env-file=.env.local --test tests/api.test.ts",
+    "seed": "node --env-file=.env.local scripts/seed.mjs"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
-    "express": "^5.2.1",
-    "lucide-react": "^1.16.0",
-    "mongodb": "^7.2.0",
     "mongoose": "^9.6.3",
-    "next": "16.2.6",
+    "next": "16.5.3",
     "next-themes": "^0.4.6",
     "react": "19.2.4",
     "react-dom": "19.2.4"
@@ -26,7 +26,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.2.6",
+    "eslint-config-next": "16.5.3",
     "tailwindcss": "^4",
     "typescript": "^5"
   }

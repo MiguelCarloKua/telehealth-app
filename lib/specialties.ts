@@ -1,0 +1,1 @@
+export const SPECIALTIES = ['Cardiology', 'Dermatology', 'Emergency Medicine', 'Endocrinology', 'Family Medicine', 'Gastroenterology', 'General Practice', 'Internal Medicine', 'Neurology', 'Obstetrics & Gynecology', 'Oncology', 'Orthopedics', 'Pediatrics', 'Psychiatry', 'Pulmonology'];

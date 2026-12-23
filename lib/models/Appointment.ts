@@ -23,8 +23,15 @@ const appointmentSchema = new mongoose.Schema(
     status: { type: String, enum: Object.values(AppointmentStatus), default: AppointmentStatus.SCHEDULED },
     type: { type: String, enum: Object.values(AppointmentType), required: true },
     reason: { type: String, required: true },
-    notes: String,
-    joinURL: String, 
+    notes: String, // what the patient wants the doctor to know beforehand
+    joinURL: String, // older visits; no longer used
+    // Random, so a call can't be found by guessing. Only ever sent to the two people in the visit.
+    room: { type: String, select: false },
+    cancelledAt: Date,
+    cancelledBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    // Set while the visit holds its time. The unique indexes stop two people taking the same slot at once.
+    doctorSlot: { type: String, unique: true, sparse: true },
+    patientSlot: { type: String, unique: true, sparse: true },
   },
   { timestamps: true }
 );

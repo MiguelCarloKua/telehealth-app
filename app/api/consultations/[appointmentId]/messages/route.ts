@@ -1,90 +1,27 @@
-import { NextRequest, NextResponse } from 'next/server';
-import mongoose from 'mongoose';
-import connectDB from '@/lib/db';
 import { ConsultationMessage } from '@/lib/models/ConsultationMessage';
-import { Appointment } from '@/lib/models/Appointment';
-import { User } from '@/lib/models/User';
-import { Doctor } from '@/lib/models/Doctor';
-import { Patient } from '@/lib/models/Patient';
+import { HttpError, readBody, route, text } from '@/lib/server/http';
+import { limit } from '@/lib/server/limit';
+import { requireSession } from '@/lib/server/session';
+import { ownVisit } from '@/lib/server/visits';
+import type { ChatMessage } from '@/lib/types';
 
-export async function GET(
-  request: NextRequest,
-  { params }: { params: Promise<{ appointmentId: string }> }
-) {
-  try {
-    await connectDB();
+type Context = { params: Promise<{ appointmentId: string }> };
+interface Row { _id: unknown; senderRole: 'patient' | 'doctor'; message: string; createdAt: Date }
 
-    const { appointmentId } = await params;
-
-    if (!mongoose.Types.ObjectId.isValid(appointmentId)) {
-      return NextResponse.json(
-        { error: 'Invalid appointment ID' },
-        { status: 400 }
-      );
-    }
-
-    const messages = await ConsultationMessage.find({ appointment: appointmentId })
-      .populate('sender', 'firstname lastname profileImage')
-      .sort({ createdAt: 1 });
-
-    return NextResponse.json(messages);
-  } catch (error: any) {
-    return NextResponse.json(
-      { error: error.message },
-      { status: 500 }
-    );
-  }
-}
-
-export async function POST(
-  request: NextRequest,
-  { params }: { params: Promise<{ appointmentId: string }> }
-) {
-  try {
-    await connectDB();
-
-    const { appointmentId } = await params;
-    const body = await request.json();
-    const { message, senderId, senderRole } = body;
-
-    if (!mongoose.Types.ObjectId.isValid(appointmentId)) {
-      return NextResponse.json(
-        { error: 'Invalid appointment ID' },
-        { status: 400 }
-      );
-    }
-
-    if (!message || !senderId || !senderRole) {
-      return NextResponse.json(
-        { error: 'Message, senderId, and senderRole are required' },
-        { status: 400 }
-      );
-    }
-
-    // Verify the appointment exists
-    const appointment = await Appointment.findById(appointmentId);
-    if (!appointment) {
-      return NextResponse.json(
-        { error: 'Appointment not found' },
-        { status: 404 }
-      );
-    }
-
-    // Create the message
-    const newMessage = await ConsultationMessage.create({
-      appointment: appointmentId,
-      sender: senderId,
-      senderRole,
-      message,
-    });
-
-    await newMessage.populate('sender', 'firstname lastname profileImage');
-
-    return NextResponse.json(newMessage, { status: 201 });
-  } catch (error: any) {
-    return NextResponse.json(
-      { error: error.message },
-      { status: 400 }
-    );
-  }
-}
+export const GET = route<Context>(async (_request, { params }) => {
+  const session = await requireSession();
+  const visit = await ownVisit(session, (await params).appointmentId);
+  const rows = await ConsultationMessage.find({ appointment: visit._id }).sort({ createdAt: 1 }).lean<Row[]>();
+  return rows.map((row): ChatMessage => ({
+    id: String(row._id), mine: row.senderRole === session.role, text: row.message, sent: row.createdAt.toISOString(),
+    name: row.senderRole === 'doctor' ? `Dr. ${visit.doctor?.lastname ?? ''}` : visit.patient?.firstname ?? '',
+  }));
+});
+/** The sender always comes from the login, never from the request. */
+export const POST = route<Context>(async (request, { params }) => {
+  const session = await requireSession();
+  const visit = await ownVisit(session, (await params).appointmentId);
+  if (visit.status !== 'in_progress') throw new HttpError(409, 'You can chat once the doctor has started the visit.');
+  await limit(`chat|${session.id}`, 60, 1, 'You’re sending messages very fast. Wait a minute.');
+  await ConsultationMessage.create({ appointment: visit._id, sender: session.id, senderRole: session.role, message: text(await readBody(request), 'message', 'Your message') });
+});

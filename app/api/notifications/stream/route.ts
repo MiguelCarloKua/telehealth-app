@@ -1,58 +1,34 @@
-import { NextRequest } from 'next/server';
-import mongoose from 'mongoose';
-import connectDB from '@/lib/db';
 import { Notification } from '@/lib/models/Notification';
+import { route } from '@/lib/server/http';
+import { requireSession } from '@/lib/server/session';
+import type { Notice } from '@/lib/types';
 
-export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+const EVERY = 5_000;
+// The browser reconnects by itself, and reconnecting checks the login again.
+const LIFETIME = 120_000;
 
-export async function GET(request: NextRequest) {
-  const userId = new URL(request.url).searchParams.get('userId');
-
-  if (!userId || !mongoose.Types.ObjectId.isValid(userId)) {
-    return new Response('Invalid userId', { status: 400 });
-  }
-
+export const GET = route(async (request) => {
+  const { id } = await requireSession();
   const encoder = new TextEncoder();
-  let interval: ReturnType<typeof setInterval> | null = null;
-
+  let stop = () => {};
   const stream = new ReadableStream({
     async start(controller) {
-      await connectDB();
-      let closed = false;
-
+      let last = '';
       const push = async () => {
-        if (closed) return;
-        try {
-          const notifications = await Notification.find({ user: userId, isRead: false })
-            .sort({ createdAt: -1 })
-            .lean();
-          if (!closed) controller.enqueue(encoder.encode(`data: ${JSON.stringify(notifications)}\n\n`));
-        } catch {
-          if (!closed) controller.enqueue(encoder.encode(`data: []\n\n`));
-        }
+        const rows = await Notification.find({ user: id, isRead: false }).sort({ createdAt: -1 }).limit(30)
+          .lean<{ _id: unknown; title: string; message: string; createdAt: Date }[]>().catch(() => null);
+        if (!rows) return;
+        const data = JSON.stringify(rows.map((row): Notice => ({ id: String(row._id), title: row.title, message: row.message, sent: row.createdAt.toISOString() })));
+        try { controller.enqueue(encoder.encode(data === last ? ': still here\n\n' : `data: ${data}\n\n`)); last = data; } catch { stop(); }
       };
-
+      const timer = setInterval(push, EVERY);
+      const end = setTimeout(() => stop(), LIFETIME);
+      stop = () => { clearInterval(timer); clearTimeout(end); try { controller.close(); } catch { /* already closed */ } };
+      request.signal.addEventListener('abort', () => stop());
       await push();
-      interval = setInterval(push, 5000);
-
-      request.signal.addEventListener('abort', () => {
-        closed = true;
-        if (interval) clearInterval(interval);
-        try { controller.close(); } catch {}
-      });
     },
-    cancel() {
-      if (interval) clearInterval(interval);
-    },
+    cancel() { stop(); },
   });
-
-  return new Response(stream, {
-    headers: {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache, no-transform',
-      'Connection': 'keep-alive',
-      'X-Accel-Buffering': 'no',
-    },
-  });
-}
+  return new Response(stream, { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' } });
+});
