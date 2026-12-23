@@ -5,8 +5,8 @@ import connectDB from '@/lib/db';
 import { User } from '@/lib/models/User';
 import { HttpError } from './http';
 
-export type Role = 'patient' | 'doctor';
-export interface Session { id: string; role: Role; first: string; last: string }
+export type Role = 'patient' | 'doctor' | 'admin';
+export interface Session { id: string; role: Role; first: string; last: string; approved: boolean }
 
 const COOKIE = 'linkod_session';
 const WEEK = 60 * 60 * 24 * 7;
@@ -26,15 +26,23 @@ export async function getSession(): Promise<Session | null> {
   const [id, token] = ((await cookies()).get(COOKIE)?.value ?? '').split('.');
   if (!token || !mongoose.isValidObjectId(id)) return null;
   await connectDB();
-  const user = await User.findById(id).select('role firstname lastname closedAt +sessionToken')
-    .lean<{ role: Role; firstname: string; lastname: string; closedAt?: Date; sessionToken?: string }>();
+  const user = await User.findById(id).select('role firstname lastname closedAt approval +sessionToken')
+    .lean<{ role: Role; firstname: string; lastname: string; closedAt?: Date; approval?: string; sessionToken?: string }>();
   if (!user?.sessionToken || user.closedAt || !same(user.sessionToken, hash(token))) return null;
-  return { id, role: user.role, first: user.firstname, last: user.lastname };
+  return { id, role: user.role, first: user.firstname, last: user.lastname, approved: user.role !== 'doctor' || user.approval === 'approved' };
 }
 
-export async function requireSession(role?: Role): Promise<Session> {
+/** Any account, including doctors who are not approved. Only for a person's own account and notifications. */
+export async function requireAccount(): Promise<Session> {
   const session = await getSession();
   if (!session) throw new HttpError(401, 'Please log in again.');
+  return session;
+}
+/** Use this everywhere else. Doctors who are not approved are refused, and so are admins unless the route is for them. */
+export async function requireSession(role?: Role): Promise<Session> {
+  const session = await requireAccount();
+  if (!session.approved) throw new HttpError(403, 'You can do this once your license is approved.');
+  if (session.role === 'admin' && role !== 'admin') throw new HttpError(403, 'This is not available to your account.');
   if (role && session.role !== role) throw new HttpError(403, 'This is not available to your account.');
   return session;
 }

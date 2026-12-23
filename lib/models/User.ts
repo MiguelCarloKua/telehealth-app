@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 export enum UserRole {
   DOCTOR = 'doctor',
   PATIENT = 'patient',
+  ADMIN = 'admin', // made with `npm run admin`, never by signing up
 }
 
 const userSchema = new mongoose.Schema(

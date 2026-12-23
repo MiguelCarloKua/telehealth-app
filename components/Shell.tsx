@@ -7,11 +7,12 @@ import type { Me, Notice } from '@/lib/types';
 import { Icon, Logo, type IconName } from './icons';
 import { Avatar } from './people';
 
-const LINKS: Record<'patient' | 'doctor', [string, IconName, string][]> = {
+const LINKS: Record<Me['role'], [string, IconName, string][]> = {
   patient: [['Home', 'home', '/patient/dashboard'], ['Doctors', 'search', '/patient/doctors'], ['Visits', 'calendar', '/patient/appointments'], ['Records', 'file', '/patient/records'], ['MedAI', 'chat', '/patient/ai']],
   doctor: [['Today', 'home', '/doctor/dashboard'], ['Schedule', 'calendar', '/doctor/schedule'], ['Patients', 'people', '/doctor/patients']],
+  admin: [['Doctors', 'people', '/admin/dashboard']],
 };
-/** Pages call this after changing a name or picture so the top bar follows. */
+/** Loads the account again wherever it is shown. Called after a change, and when a notification arrives. */
 export const refreshMe = () => window.dispatchEvent(new Event('linkod:me'));
 export async function logOut() { await api('/auth/logout', 'POST').catch(() => {}); window.location.assign('/auth/login'); }
 
@@ -23,7 +24,7 @@ function useNotices() {
     const source = new EventSource('/api/notifications/stream');
     source.onmessage = ({ data }) => {
       const list = JSON.parse(data) as Notice[];
-      if (known.current) { const added = list.find(({ id }) => !known.current!.has(id)); if (added) setFresh(added); }
+      if (known.current) { const added = list.find(({ id }) => !known.current!.has(id)); if (added) { setFresh(added); refreshMe(); } }
       known.current = new Set([...(known.current ?? []), ...list.map(({ id }) => id)]);
       setNotices(list);
     };
@@ -37,7 +38,7 @@ function useNotices() {
   return { notices, fresh, read, dismiss: () => setFresh(null) };
 }
 
-export function Shell({ role, children }: { role: 'patient' | 'doctor'; children: React.ReactNode }) {
+export function Shell({ role, approved = true, children }: { role: Me['role']; approved?: boolean; children: React.ReactNode }) {
   const path = usePathname();
   const { data: me, reload } = useApi<Me>('/me');
   const { notices, fresh, read, dismiss } = useNotices();
@@ -62,7 +63,7 @@ export function Shell({ role, children }: { role: 'patient' | 'doctor'; children
           <div className="wrap flex flex-wrap items-center justify-between gap-x-6 gap-y-2 py-3">
             <Link href={`/${role}/dashboard`} className="flex min-h-11 items-center" aria-label="LinKod home"><Logo /></Link>
             <nav aria-label="Main" className="mainnav flex gap-1">
-              {LINKS[role].map(([label, icon, href]) => <Link key={href} href={href} className="navlink" aria-current={path.startsWith(href) ? 'page' : undefined} onClick={() => setOpen(null)}><Icon name={icon} size={20} />{label}</Link>)}
+              {LINKS[role].filter(([, , href]) => approved || href !== '/doctor/patients').map(([label, icon, href]) => <Link key={href} href={href} className="navlink" aria-current={path.startsWith(href) ? 'page' : undefined} onClick={() => setOpen(null)}><Icon name={icon} size={20} />{label}</Link>)}
             </nav>
             <div ref={tools} className="relative flex items-center gap-2">
               <button type="button" className="icon-btn relative" aria-expanded={open === 'notices'} aria-label={notices.length ? `Notifications, ${notices.length} new` : 'Notifications'} onClick={() => setOpen(open === 'notices' ? null : 'notices')}>
@@ -70,7 +71,7 @@ export function Shell({ role, children }: { role: 'patient' | 'doctor'; children
               </button>
               <button type="button" className="flex min-h-11 items-center gap-3 rounded-xl px-1 text-left hover:bg-wash" aria-expanded={open === 'account'} aria-label="Your account" onClick={() => setOpen(open === 'account' ? null : 'account')}>
                 {me ? <Avatar person={me} size={44} doctor={role === 'doctor'} /> : <span className="h-11 w-11 rounded-full bg-wash" />}
-                {me && <span className="hidden pr-2 leading-tight lg:block"><span className="block text-base font-bold">{role === 'doctor' ? `Dr. ${me.last}` : me.first}</span><span className="block text-[15px] text-mute">{role === 'doctor' ? 'Doctor' : 'Patient'}</span></span>}
+                {me && <span className="hidden pr-2 leading-tight lg:block"><span className="block text-base font-bold">{role === 'doctor' ? `Dr. ${me.last}` : me.first}</span><span className="block text-[15px] text-mute">{{ doctor: 'Doctor', patient: 'Patient', admin: 'Admin' }[role]}</span></span>}
               </button>
               {open === 'notices' && (
                 <section aria-label="Notifications" className={`${pop} w-[min(360px,calc(100vw-36px))] p-2`}>

@@ -18,8 +18,15 @@ export interface Note {
 }
 export interface Medicine { name: string; dosage: string; frequency: string; duration: string; instructions: string }
 export interface Prescription { id: string; visitId: string | null; doctor: Person & { specialty: string }; issued: string; status: string; medicines: Medicine[] }
+export type Approval = 'waiting' | 'approved' | 'declined';
+/** What an admin sees about a doctor. Nothing about their patients. */
+export interface Applicant extends Person {
+  license: string; specialty: string; email: string; phone: string; years: number; place: string | null; joined: string;
+  approval: Approval; note: string; decided: { on: string; by: string } | null; visitsAhead: number;
+}
 export interface Me extends Person {
-  role: 'patient' | 'doctor'; email: string; phone: string;
+  approval: Approval | null; approvalNote: string;
+  role: 'patient' | 'doctor' | 'admin'; email: string; phone: string;
   height: number | null; weight: number | null; bloodType: string | null; allergies: string[]; conditions: string[]; area: string | null; onboarded: boolean;
   specialty: string; bio: string; years: number; license: string; treats: string[]; hours: Hours[]; blocked: string[];
 }

@@ -20,7 +20,17 @@ Open http://localhost:3000. To load made-up sample accounts, set `SEED_SECRET` a
 npm run seed
 ```
 
-Log in as `ligaya@linkod.example` (patient) or `magbanua@linkod.example` (doctor) with the `DEMO_PASSWORD` you chose. `npm run seed everything` empties the database first.
+Log in as `ligaya@linkod.example` (patient) or `magbanua@linkod.example` (doctor) with the `DEMO_PASSWORD` you chose. `malaya@linkod.example` is a doctor still waiting for approval. `npm run seed everything` empties the database first, admins included.
+
+### Make an admin
+
+Patients can only find and book doctors an admin has approved. Admins can't sign up on the website, so make one from here:
+
+```bash
+npm run admin -- you@example.com First Last
+```
+
+It prints a password once. Log in with it, then change it under Settings. Running it again for the same email gives a new password. It uses the database in `.env.local`, so for a live site put that site's `MONGODB_URI` there first.
 
 ## What it does
 
@@ -28,6 +38,7 @@ Log in as `ligaya@linkod.example` (patient) or `magbanua@linkod.example` (doctor
 - **Booking** only offers times that are really free. Two people can't take the same one.
 - **Visits** happen by video or chat, and only the patient and doctor can open them.
 - **Records** keep notes, prescriptions and follow-ups. Doctors only see patients who booked them.
+- **Admins** check each new doctor's license, then approve or decline it with a reason. Removing an approval cancels that doctor's upcoming visits.
 - **Doctors** set weekly hours and days off, and write the summary during or after the visit.
 
 ## How it is built
@@ -53,6 +64,7 @@ npm run test:api
 
 ## Before using it for real
 
-- Check each doctor's license. Anyone can sign up as a doctor today.
+- Moving from an older version: every existing doctor starts as waiting and is hidden from patients until an admin approves them.
+- Look up every license on the [PRC website](https://www.prc.gov.ph) before approving. LinKod can't do this by itself.
 - Run your own Jitsi server and set `VIDEO_HOST`.
 - Put the app behind a proxy that sets `X-Forwarded-For` itself, because the login limits use it.

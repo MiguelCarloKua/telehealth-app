@@ -45,7 +45,7 @@ export async function takenTimes(filter: Record<string, unknown>, from: string, 
   return rows.map((row) => ({ doctor: String(row.doctor), date: dayKey(row.scheduledDate), startTime: row.startTime, endTime: row.endTime }));
 }
 export async function availability(doctorId: string, now: Date, except?: string): Promise<Availability & { doctor: UserRow }> {
-  const doctor = await Doctor.findOne({ _id: objectId(doctorId, 'doctor'), closedAt: null }).lean<UserRow>();
+  const doctor = await Doctor.findOne({ _id: objectId(doctorId, 'doctor'), closedAt: null, approval: 'approved' }).lean<UserRow>();
   if (!doctor) throw new HttpError(404, 'We couldn’t find that doctor.');
   return { doctor, hours: doctor.availableSlots ?? [], blocked: doctor.blockedDates ?? [], taken: await takenTimes({ doctor: doctorId }, dayKey(now), except) };
 }
@@ -155,6 +155,14 @@ export async function changeVisit(session: Session, id: string, body: Body) {
       throw new HttpError(400, 'The request was not valid.');
   }
   return showVisit(session, id);
+}
+
+/** Cancels everything ahead for one person and tells the people they were meeting. */
+export async function cancelAhead(role: 'patient' | 'doctor', id: string, message: string) {
+  const ahead = { [role]: id, status: { $in: ACTIVE }, scheduledDate: { $gte: startOfDay(dayKey(new Date())) } };
+  const others = await Appointment.find(ahead).distinct(role === 'patient' ? 'doctor' : 'patient');
+  await Appointment.updateMany(ahead, { $set: { status: 'cancelled', cancelledAt: new Date(0) }, $unset: { doctorSlot: 1, patientSlot: 1 } });
+  await Promise.all(others.map((other) => notify(other, 'Visit cancelled', message)));
 }
 
 export function readNote(value: unknown) {

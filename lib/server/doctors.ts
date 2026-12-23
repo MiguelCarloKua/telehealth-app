@@ -14,10 +14,10 @@ export async function areaOf(session: Session) {
   return findArea((await Patient.findById(session.id).select('area').lean<{ area?: string }>())?.area);
 }
 
-/** Every open doctor with their real distance, next free time and real ratings. Nearest first when the area is known. */
+/** Every approved doctor with their real distance, next free time and real ratings. Nearest first when the area is known. */
 export async function listDoctors(area: ReturnType<typeof findArea>, now = new Date()): Promise<DoctorCard[]> {
   const [rows, taken, ratings] = await Promise.all([
-    Doctor.find({ closedAt: null }).select('firstname lastname profileImage face specialty experience bio expertiseTags availableSlots blockedDates location').lean<UserRow[]>(),
+    Doctor.find({ closedAt: null, approval: 'approved' }).select('firstname lastname profileImage face specialty experience bio expertiseTags availableSlots blockedDates location').lean<UserRow[]>(),
     takenTimes({}, dayKey(now)),
     Rating.aggregate<{ _id: unknown; average: number; count: number }>([{ $group: { _id: '$doctor', average: { $avg: '$stars' }, count: { $sum: 1 } } }]),
   ]);

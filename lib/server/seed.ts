@@ -59,12 +59,14 @@ export async function seed(plainPassword: string, everything: boolean) {
     const area = findArea(d.area)!;
     return {
       firstname: d.first, lastname: d.last, email: `${d.last.toLowerCase()}${DOMAIN}`, phoneNumber: `+63000000010${i}`, role: 'doctor', password, face: d.face,
-      licenseNumber: `SAMPLE-${i + 1}`, specialty: d.specialty, experience: d.years, bio: d.bio, expertiseTags: d.treats,
+      licenseNumber: `SAMPLE-${i + 1}`, specialty: d.specialty, experience: d.years, approval: 'approved', bio: d.bio, expertiseTags: d.treats,
       // Clinics sit a little away from the middle of their area
       location: { barangay: area.name, city: area.city, coordinates: { lat: area.lat + 0.006, lng: area.lng + 0.005 * (i % 2 ? -1 : 1) } },
       availableSlots: d.days.map((dayOfWeek) => ({ dayOfWeek, startTime: d.hours[0], endTime: d.hours[1] })),
     };
   }));
+  // One new doctor for an admin to check
+  await Doctor.create({ firstname: 'Sinag', lastname: 'Malaya', email: `malaya${DOMAIN}`, phoneNumber: '+630000000109', role: 'doctor', password, face: face('side', '#D9A675', '#C9DAFB', '#166534'), licenseNumber: 'SAMPLE-9', specialty: 'Pulmonology', experience: 0, approval: 'waiting' });
   const patients = await Patient.insertMany(PATIENTS.map((p, i) => ({
     firstname: p.first, lastname: p.last, email: `${p.first.toLowerCase()}${DOMAIN}`, phoneNumber: `+63000000020${i}`, role: 'patient', password, face: p.face,
     dateOfBirth: new Date(`${p.born}T00:00:00Z`), gender: p.gender, height: p.height, weight: p.weight, bloodType: p.blood, allergies: p.allergies, medicalHistory: p.conditions, area: p.area,

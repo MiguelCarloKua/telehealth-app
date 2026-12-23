@@ -8,6 +8,10 @@ const doctorSchema = new mongoose.Schema(
       required: true,
       unique: true,
     },
+    // Only an approved doctor can be found, booked, or open a patient's file. Accounts from before this check count as waiting.
+    approval: { type: String, enum: ['waiting', 'approved', 'declined'], default: 'waiting' },
+    approvalNote: { type: String, default: '' }, // why it was declined, shown to the doctor
+    approvalLog: [{ _id: false, status: String, note: String, license: String, at: Date, by: mongoose.Schema.Types.ObjectId, byName: String }],
     specialty: {
       type: String,
       required: true,

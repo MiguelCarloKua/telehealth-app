@@ -7,12 +7,12 @@ import { dayKey } from '@/lib/time';
 import { UNDO_MINUTES } from '@/lib/visits';
 import type { VisitStatus } from '@/lib/visits';
 import type { Hours } from '@/lib/slots';
-import type { Face, Note, Person, Prescription, Visit } from '@/lib/types';
+import type { Approval, Face, Note, Person, Prescription, Visit } from '@/lib/types';
 
 export interface UserRow {
-  _id: Types.ObjectId; firstname: string; lastname: string; email: string; phoneNumber: string; role: 'patient' | 'doctor';
+  _id: Types.ObjectId; firstname: string; lastname: string; email: string; phoneNumber: string; role: 'patient' | 'doctor' | 'admin';
   profileImage?: string | null; face?: Face | null; closedAt?: Date | null; password: string;
-  specialty?: string; experience?: number; bio?: string; licenseNumber?: string; expertiseTags?: string[];
+  specialty?: string; experience?: number; bio?: string; licenseNumber?: string; approval?: Approval; approvalNote?: string; approvalLog?: { status: string; at: Date; byName: string }[]; createdAt?: Date; expertiseTags?: string[];
   availableSlots?: Hours[]; blockedDates?: string[]; location?: { barangay?: string; city?: string; coordinates?: { lat?: number; lng?: number } };
   dateOfBirth?: Date; gender?: string; height?: number; weight?: number; bloodType?: string | null; allergies?: string[]; medicalHistory?: string[]; area?: string | null;
 }

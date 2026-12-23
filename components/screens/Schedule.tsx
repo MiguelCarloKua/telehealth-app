@@ -52,12 +52,12 @@ function TimeOff({ me, today, visits, saved }: { me: Me; today: string; visits: 
 }
 export function Schedule() {
   const now = useNow();
-  const me = useApi<Me>('/me'), visits = useApi<Visit[]>('/appointments', 15_000);
-  if (!now || !me.data || !visits.data) return <Loading error={me.error || visits.error} retry={() => { me.reload(); visits.reload(); }} />;
-  const ahead = visits.data.filter((visit) => ['upcoming', 'waiting', 'live'].includes(visitState(visit, now)));
+  const me = useApi<Me>('/me'), approved = me.data?.approval === 'approved', visits = useApi<Visit[]>(approved ? '/appointments' : null, 15_000);
+  if (!now || !me.data || (approved && !visits.data)) return <Loading error={me.error || visits.error} retry={() => { me.reload(); visits.reload(); }} />;
+  const ahead = (visits.data ?? []).filter((visit) => ['upcoming', 'waiting', 'live'].includes(visitState(visit, now)));
   return (
     <div className="wrap pb-16 pt-9"><h1 className="title">Your schedule</h1>
-      <section className="mt-8"><h2 className="sub">Coming up</h2><ul className="ruled">{ahead.map((visit) => <Upcoming key={visit.id} visit={visit} now={now} reload={visits.reload} />)}</ul>{!ahead.length && <p className="pt-4 text-mute">Nothing booked.</p>}</section>
+      <section className="mt-8"><h2 className="sub">Coming up</h2><ul className="ruled">{ahead.map((visit) => <Upcoming key={visit.id} visit={visit} now={now} reload={visits.reload} />)}</ul>{!ahead.length && <p className="pt-4 text-mute">{approved ? 'Nothing booked.' : 'Patients can book you once your license is approved.'}</p>}</section>
       <div className="mt-12 grid gap-x-16 gap-y-12 lg:grid-cols-2 [&>*]:min-w-0"><section><h2 className="sub">Hours each week</h2><WeekHours me={me.data} saved={me.reload} /></section><section><h2 className="sub">Time off</h2><TimeOff me={me.data} today={dayKey(now)} visits={ahead} saved={me.reload} /></section></div></div>
   );
 }

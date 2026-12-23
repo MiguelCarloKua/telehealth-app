@@ -1,6 +1,6 @@
 import { Notification } from '@/lib/models/Notification';
 import { route } from '@/lib/server/http';
-import { requireSession } from '@/lib/server/session';
+import { requireAccount } from '@/lib/server/session';
 import type { Notice } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -9,7 +9,7 @@ const EVERY = 5_000;
 const LIFETIME = 120_000;
 
 export const GET = route(async (request) => {
-  const { id } = await requireSession();
+  const { id } = await requireAccount();
   const encoder = new TextEncoder();
   let stop = () => {};
   const stream = new ReadableStream({

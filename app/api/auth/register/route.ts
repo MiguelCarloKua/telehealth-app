@@ -3,6 +3,7 @@ import connectDB from '@/lib/db';
 import { Doctor } from '@/lib/models/Doctor';
 import { Patient } from '@/lib/models/Patient';
 import { User } from '@/lib/models/User';
+import { readLicense, tellAdmins } from '@/lib/server/approval';
 import { HttpError, image, readBody, route, text } from '@/lib/server/http';
 import { address, limit } from '@/lib/server/limit';
 import { startSession } from '@/lib/server/session';
@@ -30,9 +31,10 @@ export const POST = route(async (request) => {
 
   let user;
   if (body.role === 'doctor') {
-    const licenseNumber = text(body, 'license', 'Your license number', { max: 40 });
+    const licenseNumber = readLicense(body);
     if (await Doctor.exists({ licenseNumber })) throw new HttpError(409, 'That license number already has an account.');
-    user = await Doctor.create({ ...account, password, role: 'doctor', licenseNumber, specialty: text(body, 'specialty', 'Your specialty', name), experience: 0 });
+    user = await Doctor.create({ ...account, password, role: 'doctor', approval: 'waiting', licenseNumber, specialty: text(body, 'specialty', 'Your specialty', name), experience: 0 });
+    await tellAdmins(`Dr. ${account.firstname} ${account.lastname}`);
   } else if (body.role === 'patient') {
     if (!isDayKey(body.birthday) || body.birthday > dayKey(new Date()) || body.birthday < '1900-01-01') throw new HttpError(400, 'Check your date of birth.');
     if (!['male', 'female', 'other'].includes(body.gender as string)) throw new HttpError(400, 'Choose a gender.');

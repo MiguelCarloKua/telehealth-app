@@ -5,6 +5,6 @@ import { getSession } from '@/lib/server/session';
 export default async function Layout({ children }: { children: React.ReactNode }) {
   const session = await getSession();
   if (!session) redirect('/auth/login');
-  if (session.role !== 'doctor') redirect('/patient/dashboard');
-  return <Shell role="doctor">{children}</Shell>;
+  if (session.role !== 'doctor') redirect(`/${session.role}/dashboard`);
+  return <Shell role="doctor" approved={session.approved}>{children}</Shell>;
 }
