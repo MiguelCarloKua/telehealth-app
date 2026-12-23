@@ -3,6 +3,10 @@ import mongoose from 'mongoose';
 const messageSchema = new mongoose.Schema({
   role: { type: String, enum: ['user', 'assistant'], required: true },
   content: { type: String, required: true },
+  kind: { type: String, enum: ['text', 'match', 'urgent', 'crisis'], default: 'text' },
+  doctor: { type: mongoose.Schema.Types.ObjectId, ref: 'Doctor', default: null },
+  matched: [String],
+  offline: { type: Boolean, default: false }, // matched by keyword because the AI was unavailable
   timestamp: { type: Date, default: Date.now },
 });
 

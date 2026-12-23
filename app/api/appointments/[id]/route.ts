@@ -1,124 +1,25 @@
-import { NextRequest, NextResponse } from 'next/server';
-import mongoose from 'mongoose';
-import connectDB from '@/lib/db';
-import { Appointment } from '@/lib/models/Appointment';
-import { Notification } from '@/lib/models/Notification';
+import { Rating } from '@/lib/models/Rating';
+import { route, readBody, type WithId } from '@/lib/server/http';
+import { requireSession } from '@/lib/server/session';
+import { availability, changeVisit, patientRecords, showVisit } from '@/lib/server/visits';
+import { nextFree } from '@/lib/slots';
 
-// Ensure base schema is registered before Discriminators to prevent cold-start crashes
-import '@/lib/models/User';
-import { Doctor } from '@/lib/models/Doctor';
-import { Patient } from '@/lib/models/Patient';
-
-export async function GET(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    await connectDB();
-    const { id } = await params;
-
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return NextResponse.json({ error: 'Invalid Appointment ID' }, { status: 400 });
-    }
-
-    const appointment = await Appointment.findById(id)
-      .populate({ path: 'doctor', model: Doctor, select: 'firstname lastname specialty' })
-      .populate({ path: 'patient', model: Patient, select: 'firstname lastname email' });
-
-    if (!appointment) {
-      return NextResponse.json(
-        { error: 'Appointment not found' },
-        { status: 404 }
-      );
-    }
-
-    return NextResponse.json(appointment);
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
-}
-
-export async function PUT(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    await connectDB();
-    const { id } = await params;
-
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return NextResponse.json({ error: 'Invalid Appointment ID' }, { status: 400 });
-    }
-
-    const body = await request.json();
-
-    const updatedApt = await Appointment.findByIdAndUpdate(
-      id,
-      { $set: body },
-      { new: true }
-    )
-      .populate({ path: 'doctor', model: Doctor, select: 'lastname' })
-      .populate({ path: 'patient', model: Patient, select: 'firstname lastname' });
-
-    if (!updatedApt) {
-      return NextResponse.json({ error: 'Appointment not found' }, { status: 404 });
-    }
-
-    // --- FIX: Added Rescheduled Notification Logic ---
-    if (body.status === 'cancelled') {
-      await Notification.create({
-        user: updatedApt.patient._id,
-        title: "Appointment Cancelled",
-        message: `Your appointment with Dr. ${updatedApt.doctor.lastname} on ${new Date(updatedApt.scheduledDate).toLocaleDateString()} was cancelled.`,
-        type: "appointment"
-      });
-
-      await Notification.create({
-        user: updatedApt.doctor._id,
-        title: "Appointment Cancelled",
-        message: `${updatedApt.patient.firstname} cancelled their appointment on ${new Date(updatedApt.scheduledDate).toLocaleDateString()}.`,
-        type: "appointment"
-      });
-    } else if (body.status === 'rescheduled') {
-      // Notify the patient that the doctor changed the time
-      await Notification.create({
-        user: updatedApt.patient._id,
-        title: "Appointment Rescheduled",
-        message: `Dr. ${updatedApt.doctor.lastname} has rescheduled your appointment to ${new Date(updatedApt.scheduledDate).toLocaleDateString()} at ${body.startTime}.`,
-        type: "appointment"
-      });
-    }
-
-    return NextResponse.json(updatedApt);
-  } catch (error: any) {
-    console.error("Appointment PUT Error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
-}
-
-export async function DELETE(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    await connectDB();
-    const { id } = await params;
-
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return NextResponse.json({ error: 'Invalid Appointment ID' }, { status: 400 });
-    }
-
-    const appointment = await Appointment.findByIdAndDelete(id);
-
-    if (!appointment) {
-      return NextResponse.json(
-        { error: 'Appointment not found' },
-        { status: 404 }
-      );
-    }
-
-    return NextResponse.json({ message: 'Appointment deleted' });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
-}
+/** One visit with everything the doctor wrote for it. */
+export const GET = route<WithId>(async (_request, { params }) => {
+  const session = await requireSession();
+  const { id } = await params;
+  const visit = await showVisit(session, id);
+  const now = new Date();
+  const [{ notes, prescriptions }, rating, open] = await Promise.all([
+    patientRecords(visit.patient.id, { appointment: id }),
+    Rating.findOne({ appointment: id }).select('stars reason').lean<{ stars: number; reason: string }>(),
+    visit.doctor.id ? availability(visit.doctor.id, now).catch(() => null) : null,
+  ]);
+  const note = notes[0] ?? null;
+  const next = open && nextFree(open, now);
+  return {
+    visit, note, prescriptions, rating: rating && { stars: rating.stars, reason: rating.reason }, next,
+    followUp: open && note?.followUp && next ? nextFree(open, now, note.followUp > next.date ? note.followUp : next.date) : null,
+  };
+});
+export const PATCH = route<WithId>(async (request, { params }) => changeVisit(await requireSession(), (await params).id, await readBody(request)));

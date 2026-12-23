@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 export enum UserRole {
   DOCTOR = 'doctor',
   PATIENT = 'patient',
+  ADMIN = 'admin', // made with `npm run admin`, never by signing up
 }
 
 const userSchema = new mongoose.Schema(
@@ -39,6 +40,10 @@ const userSchema = new mongoose.Schema(
       type: String,
       default: null,
     },
+    // A drawn portrait, used by the sample accounts instead of photos of real people
+    face: { type: mongoose.Schema.Types.Mixed, default: null },
+    closedAt: { type: Date, default: null },
+    // SHA-256 of the login cookie, never the cookie itself
     sessionToken: {
       type: String,
       default: null,

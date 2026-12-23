@@ -22,6 +22,7 @@ const patientSchema = new mongoose.Schema(
     weight: Number, // in kg
     allergies: [String],
     medicalHistory: [String],
+    area: { type: String, default: null }, // a name from lib/areas.ts, chosen by the patient
     doctors: [
       {
         type: mongoose.Schema.Types.ObjectId,

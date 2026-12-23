@@ -1,25 +1,21 @@
-import type { Metadata } from "next";
-import { Providers } from "./providers";
-import "./globals.css"; 
+import type { Metadata, Viewport } from 'next';
+import { Atkinson_Hyperlegible_Next, Gabarito } from 'next/font/google';
+import { Theme } from '@/components/theme';
+import './globals.css';
+
+const body = Atkinson_Hyperlegible_Next({ subsets: ['latin', 'latin-ext'], variable: '--font-body' });
+const heading = Gabarito({ subsets: ['latin', 'latin-ext'], variable: '--font-heading' });
 
 export const metadata: Metadata = {
-  title: "LinKod | Modern Telehealth",
-  description: "Connect with doctors and manage your medical records online.",
+  title: { default: 'LinKod: see the right doctor', template: '%s | LinKod' },
+  description: 'Say what you feel, see a doctor near you who treats it, and keep what they wrote.',
 };
+export const viewport: Viewport = { themeColor: [{ media: '(prefers-color-scheme: light)', color: '#ffffff' }, { media: '(prefers-color-scheme: dark)', color: '#071230' }] };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
-  // suppressHydrationWarning is required on the html tag for next-themes to work properly
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <body className="bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100 antialiased min-h-screen flex flex-col transition-colors duration-300">
-        <Providers>
-          {children}
-        </Providers>
-      </body>
+    <html lang="en" suppressHydrationWarning className={`${body.variable} ${heading.variable}`}>
+      <body className="min-h-screen antialiased"><Theme>{children}</Theme></body>
     </html>
   );
 }

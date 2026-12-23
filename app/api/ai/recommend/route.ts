@@ -1,198 +1,63 @@
-import { NextRequest, NextResponse } from 'next/server';
-import connectDB from '@/lib/db';
-import '@/lib/models/User';
-import { Patient } from '@/lib/models/Patient';
-import { Doctor } from '@/lib/models/Doctor';
 import { AIConversation } from '@/lib/models/AIConversation';
+import { Patient } from '@/lib/models/Patient';
+import { findArea } from '@/lib/areas';
+import { ownConversation, showMessage, type Conversation, type StoredMessage } from '@/lib/server/conversations';
+import { listDoctors } from '@/lib/server/doctors';
+import { HttpError, readBody, route, text } from '@/lib/server/http';
+import { limit } from '@/lib/server/limit';
+import { askGroq } from '@/lib/server/medai';
+import { requireSession } from '@/lib/server/session';
+import type { UserRow } from '@/lib/server/shape';
+import { alarm, mentioned, rankByWords } from '@/lib/triage';
+import type { DoctorCard } from '@/lib/types';
+import { bmi } from '@/lib/visits';
+import mongoose from 'mongoose';
 
-/**
- * Uses Groq's free OpenAI-compatible API (api.groq.com).
- * Keys starting with gsk_ are Groq keys — set GROQ_API_KEY in .env.local.
- * Models are tried in order; falls back on 429 (rate limit) or model errors.
- */
-const MODELS = [
-  'llama-3.1-8b-instant',      // Fast, low latency — primary choice
-  'llama3-8b-8192',            // Stable fallback
-  'mixtral-8x7b-32768',        // Higher quality fallback
-  'llama-3.3-70b-versatile',   // Best quality, heavier — last resort
-];
+const URGENT = 'What you describe needs help right away. Don’t wait for a booking.';
+const CRISIS = 'You don’t have to go through this alone. Please talk to someone now.';
 
-const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
+/** Takes one new message. The history comes from the database, so a browser can't rewrite what was said. */
+export const POST = route(async (request) => {
+  const session = await requireSession('patient');
+  const body = await readBody(request);
+  const message = text(body, 'message', 'Your message', { max: 1000 });
+  const chat: Conversation | null = body.conversationId ? await ownConversation(session, body.conversationId) : null;
+  if (chat && chat.messages.length > 100) throw new HttpError(409, 'This chat is full. Start a new one.');
+  // An emergency is always answered. Only calls to the paid AI service are counted.
+  const history = chat?.messages ?? [];
+  // "Those aren't my symptoms" skips the word check for this one message. The AI can still raise the alarm.
+  const danger = body.notUrgent === true ? null : alarm(message);
 
-function bmiCategory(bmi: number) {
-  if (bmi < 18.5) return 'Underweight';
-  if (bmi < 25) return 'Normal weight';
-  if (bmi < 30) return 'Overweight';
-  return 'Obese';
-}
-
-async function callGroq(
-  apiKey: string,
-  systemPrompt: string,
-  messages: { role: string; content: string }[],
-): Promise<{ text: string | null; errorCode?: string }> {
-  for (const model of MODELS) {
-    try {
-      const res = await fetch(GROQ_URL, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model,
-          messages: [{ role: 'system', content: systemPrompt }, ...messages],
-          temperature: 0.65,
-          max_tokens: 700,
-        }),
-      });
-
-      if (res.status === 401 || res.status === 403) {
-        console.error('[MedAI] Invalid or expired API key');
-        return { text: null, errorCode: 'AI_NOT_CONFIGURED' };
-      }
-
-      if (res.status === 429) {
-        console.warn(`[MedAI] ${model}: rate limited, trying next model…`);
-        continue;
-      }
-
-      if (!res.ok) {
-        const body = await res.text();
-        console.warn(`[MedAI] ${model} failed (${res.status}):`, body);
-        continue;
-      }
-
-      const data = await res.json();
-      const text: string | undefined = data.choices?.[0]?.message?.content;
-
-      if (!text) {
-        console.warn(`[MedAI] ${model}: empty response`);
-        continue;
-      }
-
-      return { text };
-    } catch (err) {
-      console.warn(`[MedAI] ${model} threw:`, err);
+  let answer: StoredMessage;
+  let doctors: DoctorCard[] = [];
+  if (danger) answer = { role: 'assistant', kind: danger, content: danger === 'crisis' ? CRISIS : URGENT };
+  else {
+    await limit(`medai|${session.id}`, 30, 60, 'You’ve asked MedAI a lot this hour. Look through the doctors yourself, or try again later.');
+    const me = await Patient.findById(session.id).select('area height weight bloodType allergies medicalHistory').lean<UserRow>();
+    doctors = await listDoctors(findArea(me?.area));
+    const open = doctors.filter((doctor) => doctor.next);
+    const said = [...history.filter(({ role }) => role === 'user').slice(-3).map(({ content }) => content), message].join('. ');
+    const advice = await askGroq(
+      [...history.slice(-10).map(({ role, content }) => ({ role, content })), { role: 'user', content: message }], open,
+      { bloodType: me?.bloodType ?? null, allergies: me?.allergies ?? [], conditions: me?.medicalHistory ?? [], bmi: bmi(me?.height, me?.weight) },
+    );
+    if (advice?.urgent) answer = { role: 'assistant', kind: alarm(said) === 'crisis' ? 'crisis' : 'urgent', content: advice.reply };
+    else if (advice) {
+      const doctor = open[advice.doctors[0] - 1];
+      const matched = doctor ? [...new Set([...mentioned(said, doctor.treats), ...doctor.treats.filter((tag) => advice.about.includes(tag))])] : [];
+      answer = { role: 'assistant', content: advice.reply, kind: doctor ? 'match' : 'text', doctor: doctor ? new mongoose.Types.ObjectId(doctor.id) : null, matched };
+    } else {
+      const [best] = rankByWords(message, open);
+      answer = {
+        role: 'assistant', offline: true, kind: best ? 'match' : 'text', doctor: best ? new mongoose.Types.ObjectId(best.doctor.id) : null, matched: best?.matched ?? [],
+        content: best ? 'MedAI isn’t answering right now, so we matched your words with what doctors list. This one fits best.'
+          : 'MedAI isn’t answering right now, and no doctor lists the words you used. Try a simpler word like “fever”, or look through the doctors yourself.',
+      };
     }
   }
-
-  return { text: null, errorCode: 'AI_RATE_LIMITED' };
-}
-
-export async function POST(request: NextRequest) {
-  try {
-    const { messages, patientId, conversationId } = await request.json();
-
-    const apiKey = process.env.GROQ_API_KEY;
-    if (!apiKey) {
-      return NextResponse.json({ error: 'AI_NOT_CONFIGURED' }, { status: 503 });
-    }
-
-    await connectDB();
-
-    // Patient is hardcoded to Caloocan (8th Ave area) — matches the frontend constant
-    const PATIENT_LAT = 14.6560;
-    const PATIENT_LNG = 120.9788;
-
-    function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
-      const R = 6371;
-      const toRad = (deg: number) => (deg * Math.PI) / 180;
-      const dLat = toRad(lat2 - lat1);
-      const dLng = toRad(lng2 - lng1);
-      const a =
-        Math.sin(dLat / 2) ** 2 +
-        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
-      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    }
-
-    const [patient, doctors] = await Promise.all([
-      Patient.findById(patientId).lean(),
-      Doctor.find({})
-        .select('firstname lastname specialty expertiseTags bio experience location')
-        .lean(),
-    ]);
-
-    const p = patient as any;
-    const bmiVal =
-      p?.height && p?.weight
-        ? ((p.weight / (p.height * p.height)) * 10000).toFixed(1)
-        : null;
-    const bmiStr = bmiVal ? `${bmiVal} (${bmiCategory(Number(bmiVal))})` : 'N/A';
-
-    const doctorsList = (doctors as any[])
-      .map(d => {
-        const coords = d.location?.coordinates;
-        const dist = coords
-          ? `${haversineKm(PATIENT_LAT, PATIENT_LNG, coords.lat, coords.lng).toFixed(1)} km away`
-          : 'distance unknown';
-        const loc = d.location?.barangay
-          ? `${d.location.barangay}, ${d.location.city ?? 'Caloocan'} — ${dist}`
-          : dist;
-        return (
-          `• Dr. ${d.firstname} ${d.lastname} — ${d.specialty}` +
-          (d.expertiseTags?.length ? ` [${d.expertiseTags.join(', ')}]` : '') +
-          ` | 📍 ${loc}` +
-          (d.experience ? ` | ${d.experience} yrs exp` : '')
-        );
-      })
-      .join('\n');
-
-    const systemPrompt = `You are MedAI, a warm and knowledgeable health assistant for a telehealth platform. Your job is to help patients understand their health needs and find the right specialist.
-
-PATIENT HEALTH PROFILE:
-• Location: Caloocan, Metro Manila
-• Blood Type: ${p?.bloodType || 'Not recorded'}
-• Height: ${p?.height || 'N/A'} cm | Weight: ${p?.weight || 'N/A'} kg | BMI: ${bmiStr}
-• Allergies: ${p?.allergies?.length ? p.allergies.join(', ') : 'None reported'}
-• Medical Conditions: ${p?.medicalHistory?.length ? p.medicalHistory.join(', ') : 'None reported'}
-
-AVAILABLE SPECIALISTS (with distance from patient's location in Caloocan):
-${doctorsList || 'No doctors currently listed.'}
-
-GUIDELINES:
-1. When asked about a SPECIFIC doctor: give a focused assessment covering (a) how their specialty and expertise match this patient's conditions, (b) whether their distance is convenient, and (c) an honest recommendation.
-2. On general questions: proactively analyze the patient's health profile and recommend 2–3 relevant specialists from the list, prioritising both expertise match AND proximity.
-3. For symptom questions, suggest which type of specialist would help and name the closest matching doctor.
-4. Keep responses concise — 2–4 sentences per point, plain language.
-5. Be warm and reassuring. Never diagnose — always recommend professional consultation.
-6. If no matching specialist exists, say so honestly and suggest the nearest alternative.`;
-
-    const groqMessages = (messages as any[]).map(m => ({
-      role: m.role === 'assistant' ? 'assistant' : 'user',
-      content: m.content,
-    }));
-
-    const { text, errorCode } = await callGroq(apiKey, systemPrompt, groqMessages);
-
-    if (!text) {
-      return NextResponse.json(
-        { error: errorCode ?? 'AI_SERVICE_ERROR' },
-        { status: errorCode === 'AI_RATE_LIMITED' ? 429 : errorCode === 'AI_NOT_CONFIGURED' ? 503 : 502 },
-      );
-    }
-
-    // Persist the full updated conversation
-    if (conversationId) {
-      const allMessages = [
-        ...(messages as any[]).map((m: any) => ({ role: m.role, content: m.content })),
-        { role: 'assistant', content: text },
-      ];
-      // Derive a title from the first user message if it's still the default
-      const firstUserMsg = (messages as any[]).find((m: any) => m.role === 'user');
-      const autoTitle = firstUserMsg
-        ? firstUserMsg.content.slice(0, 50) + (firstUserMsg.content.length > 50 ? '…' : '')
-        : undefined;
-      await AIConversation.findByIdAndUpdate(conversationId, {
-        messages: allMessages,
-        lastMessageAt: new Date(),
-        ...(autoTitle ? { title: autoTitle } : {}),
-      });
-    }
-
-    return NextResponse.json({ content: text });
-  } catch (error: any) {
-    console.error('[MedAI] route error:', error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
-}
+  const added = [{ role: 'user', content: message }, answer];
+  const saved = chat
+    ? await AIConversation.findOneAndUpdate({ _id: chat._id, patient: session.id }, { $push: { messages: { $each: added } }, lastMessageAt: new Date() }, { returnDocument: 'after' }).select('_id')
+    : await AIConversation.create({ patient: session.id, title: message.length > 50 ? `${message.slice(0, 50)}…` : message, messages: added });
+  return { id: String(saved._id), message: showMessage(answer, doctors) };
+});

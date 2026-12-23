@@ -1,44 +1,13 @@
-import { NextRequest, NextResponse } from 'next/server';
-import connectDB from '@/lib/db';
 import { ClinicalNote } from '@/lib/models/ClinicalNote';
-import '@/lib/models/User';
-import { Doctor } from '@/lib/models/Doctor';
-import { Patient } from '@/lib/models/Patient';
+import { objectId, readBody, route } from '@/lib/server/http';
+import { requireSession } from '@/lib/server/session';
+import { readNote, requirePatientOf } from '@/lib/server/visits';
 
-export async function GET(request: NextRequest) {
-  try {
-    await connectDB();
-
-    const { searchParams } = new URL(request.url);
-    const patientId = searchParams.get('patientId');
-    const appointmentId = searchParams.get('appointmentId');
-
-    let query: any = {};
-    if (patientId) query.patient = patientId;
-    if (appointmentId) query.appointment = appointmentId;
-
-    const notes = await ClinicalNote.find(query)
-      .populate({ path: 'doctor', model: Doctor, select: 'firstname lastname specialty profileImage' })
-      .populate({ path: 'patient', model: Patient, select: 'firstname lastname email profileImage' })
-      .sort({ createdAt: -1 });
-
-    return NextResponse.json(notes);
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
-}
-
-export async function POST(request: NextRequest) {
-  try {
-    await connectDB();
-
-    const body = await request.json();
-
-    const clinicalNote = await ClinicalNote.create(body);
-    await clinicalNote.populate('doctor patient');
-
-    return NextResponse.json(clinicalNote, { status: 201 });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 400 });
-  }
-}
+/** A note written outside a visit. Summaries of a visit go through /api/appointments/[id]. */
+export const POST = route(async (request) => {
+  const session = await requireSession('doctor');
+  const body = await readBody(request);
+  const patient = objectId(body.patientId, 'patient');
+  await requirePatientOf(session, patient);
+  await ClinicalNote.create({ ...readNote(body.summary), doctor: session.id, patient });
+});

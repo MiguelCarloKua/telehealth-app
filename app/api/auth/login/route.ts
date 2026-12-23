@@ -1,73 +1,26 @@
-import { NextRequest, NextResponse } from 'next/server';
-import connectDB from '@/lib/db';
-import { User } from '@/lib/models/User';
 import bcrypt from 'bcryptjs';
-import { randomUUID } from 'crypto';
+import { User } from '@/lib/models/User';
+import { HttpError, readBody, route, text } from '@/lib/server/http';
+import { address, forget, limit } from '@/lib/server/limit';
+import { startSession } from '@/lib/server/session';
 
-export async function POST(request: NextRequest) {
-  try {
-    await connectDB();
+// Compared against when the email is unknown, so both cases take the same time.
+const NOBODY = bcrypt.hashSync('no account has this password', 10);
 
-    const body = await request.json();
-    // This entirely neutralizes object-based NoSQL Injection payload attacks.
-    const email = String(body.email);
-    const password = String(body.password);
+export const POST = route(async (request) => {
+  const body = await readBody(request);
+  const email = text(body, 'email', 'Your email', { max: 200 }).toLowerCase();
+  if (typeof body.password !== 'string' || !body.password) throw new HttpError(400, 'Your password is missing.');
 
-    if (!email || !password || email === 'undefined') {
-      return NextResponse.json({ error: 'Email and password required' }, { status: 400 });
-    }
+  const key = `login|${address(request)}|${email}`;
+  await limit(key, 8, 15);
+  // An address can be faked, so each account also has its own, higher limit.
+  await limit(`account|${email}`, 50, 15);
 
-    // Find user and verify password
-    const user = await User.findOne({ email }).select('+password');
-    if (!user || !(await bcrypt.compare(password, user.password))) {
-      return NextResponse.json(
-        { error: 'Invalid credentials' },
-        { status: 401 }
-      );
-    }
-
-    // Rotate session token — invalidates any existing session on another device
-    const sessionToken = randomUUID();
-    await User.findByIdAndUpdate(user._id, { sessionToken });
-
-    const response = NextResponse.json(
-      {
-          user: {
-          _id: user._id, 
-          firstname: user.firstname, 
-          lastname: user.lastname,  
-          email: user.email,
-          phoneNumber: user.phoneNumber, // <-- Add this here
-          role: user.role,
-          isOnboarded: user.role === 'patient' ? user.height > 0 : true,
-          },
-      },
-      { status: 200 }
-    );
-
-    // Set authentication cookie
-    response.cookies.set('userId', user._id.toString(), {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 60 * 60 * 24 * 7, // 7 days
-    });
-
-    response.cookies.set('userRole', user.role, {
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 60 * 60 * 24 * 7,
-    });
-
-    response.cookies.set('sessionToken', sessionToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 60 * 60 * 24 * 7,
-    });
-
-    return response;
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
-}
+  const user = await User.findOne({ email, closedAt: null }).select('password role height');
+  const right = await bcrypt.compare(body.password, user?.password ?? NOBODY);
+  if (!user || !right) throw new HttpError(401, 'That email and password don’t match.');
+  await forget(key);
+  await startSession(String(user._id));
+  return { role: user.role };
+});
