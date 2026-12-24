@@ -17,9 +17,9 @@ export const GET = route(async (request) => {
       let last = '';
       const push = async () => {
         const rows = await Notification.find({ user: id, isRead: false }).sort({ createdAt: -1 }).limit(30)
-          .lean<{ _id: unknown; title: string; message: string; createdAt: Date }[]>().catch(() => null);
+          .lean<{ _id: unknown; title: string; message: string; createdAt: Date; link?: string }[]>().catch(() => null);
         if (!rows) return;
-        const data = JSON.stringify(rows.map((row): Notice => ({ id: String(row._id), title: row.title, message: row.message, sent: row.createdAt.toISOString() })));
+        const data = JSON.stringify(rows.map((row): Notice => ({ id: String(row._id), title: row.title, message: row.message, sent: row.createdAt.toISOString(), link: row.link || null })));
         try { controller.enqueue(encoder.encode(data === last ? ': still here\n\n' : `data: ${data}\n\n`)); last = data; } catch { stop(); }
       };
       const timer = setInterval(push, EVERY);

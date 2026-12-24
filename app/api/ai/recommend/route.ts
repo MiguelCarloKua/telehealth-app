@@ -3,6 +3,7 @@ import { Patient } from '@/lib/models/Patient';
 import { findArea } from '@/lib/areas';
 import { ownConversation, showMessage, type Conversation, type StoredMessage } from '@/lib/server/conversations';
 import { listDoctors } from '@/lib/server/doctors';
+import { subject } from '@/lib/server/family';
 import { HttpError, readBody, route, text } from '@/lib/server/http';
 import { limit } from '@/lib/server/limit';
 import { askGroq } from '@/lib/server/medai';
@@ -22,6 +23,8 @@ export const POST = route(async (request) => {
   const body = await readBody(request);
   const message = text(body, 'message', 'Your message', { max: 1000 });
   const chat: Conversation | null = body.conversationId ? await ownConversation(session, body.conversationId) : null;
+  // Everything in one chat is about the same person. A family member who was removed since falls back to the patient.
+  const about = await subject(session, chat ? chat.about && String(chat.about) : body.for).catch((error) => { if (chat) return session.id; throw error; });
   if (chat && chat.messages.length > 100) throw new HttpError(409, 'This chat is full. Start a new one.');
   // An emergency is always answered. Only calls to the paid AI service are counted.
   const history = chat?.messages ?? [];
@@ -33,8 +36,8 @@ export const POST = route(async (request) => {
   if (danger) answer = { role: 'assistant', kind: danger, content: danger === 'crisis' ? CRISIS : URGENT };
   else {
     await limit(`medai|${session.id}`, 30, 60, 'You’ve asked MedAI a lot this hour. Look through the doctors yourself, or try again later.');
-    const me = await Patient.findById(session.id).select('area height weight bloodType allergies medicalHistory').lean<UserRow>();
-    doctors = await listDoctors(findArea(me?.area));
+    const [me, home] = await Promise.all([Patient.findById(about).select('height weight bloodType allergies medicalHistory').lean<UserRow>(), Patient.findById(session.id).select('area').lean<UserRow>()]);
+    doctors = await listDoctors(findArea(home?.area));
     const open = doctors.filter((doctor) => doctor.next);
     const said = [...history.filter(({ role }) => role === 'user').slice(-3).map(({ content }) => content), message].join('. ');
     const advice = await askGroq(
@@ -58,6 +61,6 @@ export const POST = route(async (request) => {
   const added = [{ role: 'user', content: message }, answer];
   const saved = chat
     ? await AIConversation.findOneAndUpdate({ _id: chat._id, patient: session.id }, { $push: { messages: { $each: added } }, lastMessageAt: new Date() }, { returnDocument: 'after' }).select('_id')
-    : await AIConversation.create({ patient: session.id, title: message.length > 50 ? `${message.slice(0, 50)}…` : message, messages: added });
+    : await AIConversation.create({ patient: session.id, about: about === session.id ? null : about, title: message.length > 50 ? `${message.slice(0, 50)}…` : message, messages: added });
   return { id: String(saved._id), message: showMessage(answer, doctors) };
 });

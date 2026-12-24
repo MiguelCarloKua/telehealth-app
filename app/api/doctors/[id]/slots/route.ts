@@ -1,6 +1,7 @@
 import { objectId, route, type WithId } from '@/lib/server/http';
 import { requireSession } from '@/lib/server/session';
-import { availability, ownVisit } from '@/lib/server/visits';
+import { availability } from '@/lib/server/times';
+import { ownVisit } from '@/lib/server/visits';
 import { freeDays } from '@/lib/slots';
 
 /** Free times only. Who booked the others is never sent. `visit` leaves out the visit being moved. */
