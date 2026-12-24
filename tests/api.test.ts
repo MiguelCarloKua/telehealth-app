@@ -3,24 +3,8 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import test, { before } from 'node:test';
 import mongoose from 'mongoose';
+import { Client, PASSWORD, reseed, type Json } from './client.ts';
 
-const BASE = process.env.BASE_URL ?? 'http://localhost:3000';
-const PASSWORD = process.env.DEMO_PASSWORD ?? '';
-type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
-
-class Client {
-  cookie = '';
-  async call(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; data: Json }> {
-    const response = await fetch(BASE + path, { method, redirect: 'manual', headers: { 'Content-Type': 'application/json', Cookie: this.cookie, ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
-    for (const line of response.headers.getSetCookie()) this.cookie = line.split(';')[0];
-    const text = await response.text();
-    let data: Json = text; try { data = JSON.parse(text); } catch { /* a page, not JSON */ }
-    return { status: response.status, data };
-  }
-  get = (path: string) => this.call('GET', path);
-  post = (path: string, body: unknown = {}) => this.call('POST', path, body);
-  patch = (path: string, body: unknown = {}) => this.call('PATCH', path, body);
-}
 const nobody = new Client(), ligaya = new Client(), ramil = new Client(), belinda = new Client(), magbanua = new Client(), marasigan = new Client(), malaya = new Client(), admin = new Client();
 let doctorId = '', skinDoctor = '', nextVisit = '', liveVisit = '', ligayaId = '';
 const freeSlot = async (who: Client, skip = 0) => {
@@ -30,8 +14,7 @@ const freeSlot = async (who: Client, skip = 0) => {
 };
 
 before(async () => {
-  const seeded = await nobody.call('POST', '/api/seed', {}, { 'x-seed-secret': process.env.SEED_SECRET ?? '' });
-  assert.equal(seeded.status, 200, JSON.stringify(seeded.data));
+  await reseed();
   for (const [client, name] of [[ligaya, 'ligaya'], [ramil, 'ramil'], [belinda, 'belinda'], [magbanua, 'magbanua'], [marasigan, 'marasigan'], [malaya, 'malaya']] as const)
     assert.equal((await client.post('/api/auth/login', { email: `${name}@linkod.example`, password: PASSWORD })).status, 200, name);
   const made = execFileSync(process.execPath, ['scripts/admin.mjs', 'admin@linkod.example', 'Test', 'Admin'], { encoding: 'utf8' });
@@ -46,7 +29,12 @@ before(async () => {
 test('nothing private is readable without a login', async () => {
   for (const [method, path] of [['GET', '/api/me'], ['PATCH', '/api/me'], ['DELETE', '/api/me'], ['GET', '/api/appointments'], ['POST', '/api/appointments'], ['GET', `/api/appointments/${nextVisit}`], ['PATCH', `/api/appointments/${nextVisit}`],
     ['GET', '/api/records'], ['GET', '/api/patients'], ['GET', `/api/patients/${ligayaId}`], ['GET', '/api/doctors'], ['GET', `/api/doctors/${doctorId}/slots`], ['POST', '/api/clinical-notes'], ['POST', '/api/prescriptions'], ['POST', '/api/ratings'],
-    ['GET', `/api/consultations/${liveVisit}/messages`], ['POST', `/api/consultations/${liveVisit}/messages`], ['PATCH', '/api/notifications'], ['PATCH', `/api/notifications/${nextVisit}`], ['GET', '/api/notifications/stream'], ['GET', '/api/ai/conversations'], ['GET', `/api/ai/conversations/${nextVisit}`], ['POST', '/api/ai/recommend'], ['GET', '/api/admin/doctors'], ['PATCH', `/api/admin/doctors/${doctorId}`]])
+    ['GET', `/api/consultations/${liveVisit}/messages`], ['POST', `/api/consultations/${liveVisit}/messages`], ['PATCH', '/api/notifications'], ['PATCH', `/api/notifications/${nextVisit}`], ['GET', '/api/notifications/stream'], ['GET', '/api/ai/conversations'], ['GET', `/api/ai/conversations/${nextVisit}`], ['POST', '/api/ai/recommend'], ['GET', '/api/admin/doctors'], ['PATCH', `/api/admin/doctors/${doctorId}`],
+    ['PATCH', '/api/me/settings'], ['GET', '/api/me/devices'], ['DELETE', '/api/me/devices'], ['DELETE', `/api/me/devices/${nextVisit}`], ['POST', '/api/me/two-step'], ['POST', '/api/me/email'], ['POST', '/api/me/download'],
+    ['GET', '/api/family'], ['POST', '/api/family'], ['PATCH', `/api/family/${ligayaId}`], ['DELETE', `/api/family/${ligayaId}`], ['GET', '/api/medicines'], ['PATCH', `/api/medicines/${nextVisit}`], ['POST', `/api/medicines/${nextVisit}/doses`], ['POST', `/api/medicines/${nextVisit}/refill`],
+    ['GET', '/api/refills'], ['PATCH', `/api/refills/${nextVisit}`], ['GET', '/api/documents'], ['POST', '/api/documents'], ['GET', `/api/documents/${nextVisit}`], ['PATCH', `/api/documents/${nextVisit}`], ['DELETE', `/api/documents/${nextVisit}`], ['GET', '/api/activity'],
+    ['GET', '/api/waitlist'], ['POST', '/api/waitlist'], ['DELETE', `/api/waitlist/${nextVisit}`], ['GET', '/api/templates'], ['POST', '/api/templates'], ['PATCH', `/api/templates/${nextVisit}`], ['DELETE', `/api/templates/${nextVisit}`], ['GET', '/api/referrals'], ['POST', '/api/referrals'], ['DELETE', `/api/referrals/${nextVisit}`],
+    ['GET', `/api/patients/${ligayaId}/private-note`], ['PUT', `/api/patients/${ligayaId}/private-note`], ['GET', `/api/doctors/${doctorId}`], ['PUT', `/api/doctors/${doctorId}/save`], ['DELETE', `/api/doctors/${doctorId}/save`], ['GET', `/api/appointments/${nextVisit}/calendar`], ['POST', `/api/consultations/${liveVisit}/files`], ['GET', `/api/prescriptions/${nextVisit}`]])
     assert.equal((await nobody.call(method, path, method === 'GET' ? undefined : {})).status, 401, `${method} ${path}`);
   assert.equal((await nobody.post('/api/seed')).status, 404);
   const forged = new Client(); forged.cookie = `userId=${ligayaId}; userRole=patient; linkod_session=${ligayaId}.guess`;
@@ -67,7 +55,7 @@ test('doctors open only their own patients', async () => {
   assert.ok(mine.some((p) => p.id === ligayaId));
   const belindaId = mine.find((p) => p.last === 'Maralit').id;
   assert.equal((await magbanua.get(`/api/patients/${belindaId}`)).status, 200);
-  assert.equal((await marasigan.get(`/api/patients/${belindaId}`)).status, 404);
+  assert.equal((await marasigan.get(`/api/patients/${mine.find((p) => p.last === 'Tagumpay').id}`)).status, 404);
   assert.equal((await marasigan.patch(`/api/appointments/${liveVisit}`, { action: 'finish' })).status, 404);
   const file = JSON.stringify((await magbanua.get(`/api/patients/${ligayaId}`)).data);
   assert.ok(!/password|sessionToken|\$2[aby]\$/.test(file));
@@ -166,9 +154,10 @@ test('logging out ends the session on the server too', async () => {
   assert.equal((await copy.get('/api/me')).status, 401);
 });
 test('guessing a password is slowed down', async () => {
-  const guess = () => new Client().call('POST', '/api/auth/login', { email: 'ghost@linkod.example', password: 'x' }, { 'x-forwarded-for': `10.0.0.${Date.now() % 250}` });
+  const email = `ghost${Date.now()}@linkod.example`;
+  const guess = () => new Client().call('POST', '/api/auth/login', { email, password: 'x' }, { 'x-forwarded-for': `10.0.0.${Date.now() % 250}` });
   const ip = `10.1.${Date.now() % 250}.1`, statuses: number[] = [];
-  for (let i = 0; i < 9; i++) statuses.push((await new Client().call('POST', '/api/auth/login', { email: 'ghost@linkod.example', password: 'x' }, { 'x-forwarded-for': ip })).status);
+  for (let i = 0; i < 9; i++) statuses.push((await new Client().call('POST', '/api/auth/login', { email, password: 'x' }, { 'x-forwarded-for': ip })).status);
   assert.deepEqual([statuses[0], statuses[8]], [401, 429]);
   assert.equal((await guess()).status, 401);
 });
@@ -183,7 +172,7 @@ test('MedAI and password checks have a limit', async () => {
 });
 
 const applicant = async (last: string) => ((await admin.get('/api/admin/doctors')).data as Json[]).find((d) => d.last === last);
-const seenOf = ({ first, last, specialty, license }: Json) => ({ first, last, specialty, license });
+const seenOf = ({ first, last, specialty, license, expires }: Json) => ({ first, last, specialty, license, expires });
 test('only an admin can approve, and nobody can sign up as one', async () => {
   const { id, ...details } = await applicant('Malaya');
   for (const who of [ligaya, magbanua, malaya]) {
@@ -227,7 +216,7 @@ test('approving covers exactly what was checked', async () => {
   assert.equal((await admin.patch(path, { action: 'approve', seen: seenOf(await applicant('Malaya')) })).status, 200);
   assert.equal((await malaya.get('/api/patients')).status, 200);
   assert.ok((await ligaya.get('/api/doctors')).data.doctors.some((d: Json) => d.id === id));
-  for (const change of [{ last: 'Magbanua' }, { first: 'Bayani' }, { license: 'NEW1' }, { specialty: 'Cardiology' }]) assert.equal((await malaya.patch('/api/me', change)).status, 409);
+  for (const change of [{ last: 'Magbanua' }, { first: 'Bayani' }, { license: 'NEW1' }, { expires: '2028-01-01' }, { specialty: 'Cardiology' }]) assert.equal((await malaya.patch('/api/me', change)).status, 409);
   assert.equal((await malaya.patch('/api/me', { bio: 'Lungs.', last: 'Malaya' })).status, 200, 'the rest can still change');
 });
 test('removing an approval cancels visits, frees the license, and can be asked again', async () => {
