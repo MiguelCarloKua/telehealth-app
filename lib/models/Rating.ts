@@ -29,6 +29,8 @@ const ratingSchema = new mongoose.Schema(
       default: '',
       trim: true,
     },
+    // Comments from before doctor profiles existed were written without knowing others could read them, so they stay hidden.
+    shown: { type: Boolean, default: false },
   },
   { timestamps: true }
 );

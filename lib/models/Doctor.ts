@@ -16,6 +16,12 @@ const doctorSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
+    licenseExpires: { type: String, default: null }, // "2028-02-14". Patients can't book past this day.
+    languages: [String],
+    fee: { type: Number, default: null }, // pesos for one visit, shown only. LinKod takes no payments.
+    offers: [{ type: String, enum: ['video', 'live_chat'] }], // empty in older rows, which means both
+    buffer: { type: Number, default: 0 }, // minutes of rest after each visit
+    pause: { type: { _id: false, startTime: String, endTime: String }, default: null }, // a break every day
     expertiseTags: [
       {
         type: String, // e.g., ["headache", "migraine", "fever", "pediatrics"] for AI matching

@@ -2,17 +2,22 @@ import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import { Appointment } from '@/lib/models/Appointment';
 import { ClinicalNote } from '@/lib/models/ClinicalNote';
-import { Doctor } from '@/lib/models/Doctor';
-import { Notification } from '@/lib/models/Notification';
+import { Patient } from '@/lib/models/Patient';
 import { Prescription } from '@/lib/models/Prescription';
-import { isFree, SLOT_MINUTES, type Availability, type Slot, type Taken } from '@/lib/slots';
+import { Referral } from '@/lib/models/Referral';
+import { Wait } from '@/lib/models/Wait';
+import { isFree, SLOT_MINUTES, type Slot, type Taken } from '@/lib/slots';
 import { addDays, at, dayKey, dayText, fromMinutes, isDayKey, isTime, startOfDay, timeText, toMinutes } from '@/lib/time';
+import { allergyMatches } from '@/lib/medicines';
 import { UNDO_MINUTES, visitState } from '@/lib/visits';
+import { subject, visitsOf } from './family';
 import { HttpError, objectId, text } from './http';
+import { notify } from './notify';
 import type { Session } from './session';
-import { note, prescription, visit, withDoctor, withPatient, type UserRow, type VisitRow } from './shape';
+import { note, prescription, visit, withDoctor, withPatient, type VisitRow } from './shape';
+import { ACTIVE, availability, takenTimes } from './times';
+import { checkWaits } from './waitlist';
 
-const ACTIVE = ['scheduled', 'rescheduled', 'in_progress'];
 type Body = Record<string, unknown>;
 
 export async function summariesFor(ids: unknown[]) {
@@ -20,13 +25,13 @@ export async function summariesFor(ids: unknown[]) {
 }
 /** Only visits this person is part of. Everything that reads visits goes through here. */
 export async function listVisits(session: Session, extra: Record<string, unknown> = {}) {
-  const rows = await Appointment.find({ ...extra, [session.role]: session.id }).select('+room')
+  const rows = await Appointment.find({ ...(await visitsOf(session)), ...extra }).select('+room')
     .populate([withDoctor, withPatient]).sort({ scheduledDate: 1, startTime: 1 }).lean<VisitRow[]>();
   const summaries = await summariesFor(rows.map((row) => row._id));
   return rows.map((row) => visit(row, session.id, summaries));
 }
 export async function ownVisit(session: Session, id: string): Promise<VisitRow> {
-  const row = await Appointment.findOne({ _id: objectId(id, 'visit'), [session.role]: session.id }).select('+room')
+  const row = await Appointment.findOne({ _id: objectId(id, 'visit'), ...(await visitsOf(session)) }).select('+room')
     .populate([withDoctor, withPatient]).lean<VisitRow>();
   if (!row) throw new HttpError(404, 'We couldn’t find that visit.');
   return row;
@@ -39,17 +44,6 @@ export async function requirePatientOf(doctor: Session, patientId: string) {
   if (!(await Appointment.exists({ doctor: doctor.id, patient: patientId, status: { $ne: 'cancelled' } }))) throw new HttpError(404, 'We couldn’t find that patient.');
 }
 
-export async function takenTimes(filter: Record<string, unknown>, from: string, except?: string) {
-  const rows = await Appointment.find({ ...filter, status: { $in: ACTIVE }, scheduledDate: { $gte: startOfDay(from) }, ...(except ? { _id: { $ne: except } } : {}) })
-    .select('doctor scheduledDate startTime endTime').lean<{ doctor: unknown; scheduledDate: Date; startTime: string; endTime: string }[]>();
-  return rows.map((row) => ({ doctor: String(row.doctor), date: dayKey(row.scheduledDate), startTime: row.startTime, endTime: row.endTime }));
-}
-export async function availability(doctorId: string, now: Date, except?: string): Promise<Availability & { doctor: UserRow }> {
-  const doctor = await Doctor.findOne({ _id: objectId(doctorId, 'doctor'), closedAt: null, approval: 'approved' }).lean<UserRow>();
-  if (!doctor) throw new HttpError(404, 'We couldn’t find that doctor.');
-  return { doctor, hours: doctor.availableSlots ?? [], blocked: doctor.blockedDates ?? [], taken: await takenTimes({ doctor: doctorId }, dayKey(now), except) };
-}
-
 const overlaps = (taken: Taken[], slot: Slot) => taken.some((visit) => visit.date === slot.date &&
   Math.abs(toMinutes(visit.startTime) - toMinutes(slot.startTime)) < SLOT_MINUTES);
 export function readSlot(body: Body): Slot {
@@ -57,13 +51,14 @@ export function readSlot(body: Body): Slot {
   return { date: body.date, startTime: body.startTime };
 }
 async function claim(doctorId: string, patientId: string, slot: Slot, now: Date, except?: string) {
-  if (!isFree(await availability(doctorId, now, except), slot, now)) throw new HttpError(409, 'That time is no longer free. Pick another one.');
+  const open = await availability(doctorId, now, except);
+  if (!isFree(open, slot, now)) throw new HttpError(409, 'That time is no longer free. Pick another one.');
   if (overlaps(await takenTimes({ patient: patientId }, dayKey(now), except), slot)) throw new HttpError(409, 'There is already another visit at that time.');
   const stamp = `${slot.date}|${slot.startTime}`;
-  return {
+  return { doctor: open.doctor, time: {
     scheduledDate: startOfDay(slot.date), startTime: slot.startTime, endTime: fromMinutes(toMinutes(slot.startTime) + SLOT_MINUTES),
-    doctorSlot: `${doctorId}|${stamp}`, patientSlot: `${patientId}|${stamp}`,
-  };
+    doctorSlot: `${doctorId}|${stamp}`, patientSlot: `${patientId}|${stamp}`, timeSetAt: now,
+  } };
 }
 /** Two people can pass the check above in the same instant. The unique index lets only one of them through. */
 async function saving<T>(work: Promise<T>): Promise<T> {
@@ -72,22 +67,29 @@ async function saving<T>(work: Promise<T>): Promise<T> {
     throw error;
   }
 }
-const notify = (user: unknown, title: string, message: string) => Notification.create({ user, title, message, type: 'appointment' });
 const when = (slot: Slot) => `${dayText(slot.date)} at ${timeText(slot.startTime)}`;
+
+const tell = (user: unknown, title: string, message: string, link: string) => notify(user, 'visits', { title, message, link });
+const name = (who: { first: string; last: string }) => `${who.first} ${who.last}`;
 
 export async function bookVisit(session: Session, body: Body) {
   const now = new Date();
   const slot = readSlot(body);
   const doctorId = objectId(body.doctorId, 'doctor');
+  const patientId = await subject(session, body.for);
   if (body.type !== 'video' && body.type !== 'live_chat') throw new HttpError(400, 'Choose a video call or a chat.');
   const reason = text(body, 'reason', 'The reason for your visit', { max: 500 });
-  const time = await claim(doctorId, session.id, slot, now);
-  const created = await saving(Appointment.create({ ...time, doctor: doctorId, patient: session.id, type: body.type, reason, room: `linkod-${randomUUID()}` }));
-  const shown = await showVisit(session, String(created._id));
+  const { doctor, time } = await claim(doctorId, patientId, slot, now);
+  if (doctor.offers?.length && !doctor.offers.includes(body.type)) throw new HttpError(409, `Dr. ${doctor.lastname} only offers ${body.type === 'video' ? 'chat' : 'video call'} visits right now.`);
+  const created = await saving(Appointment.create({ ...time, doctor: doctorId, patient: patientId, type: body.type, reason, fee: doctor.fee ?? null, room: `linkod-${randomUUID()}` }));
+  const id = String(created._id), shown = await showVisit(session, id);
   await Promise.all([
-    notify(session.id, 'Visit booked', `You’re seeing Dr. ${shown.doctor.last} on ${when(slot)}.`),
-    notify(doctorId, 'New visit', `${session.first} ${session.last} booked ${when(slot)}.`),
+    tell(session.id, 'Visit booked', `${shown.own ? 'You’re' : `${shown.patient.first} is`} seeing Dr. ${shown.doctor.last} on ${when(slot)}.`, '/appointments'),
+    tell(doctorId, 'New visit', `${name(shown.patient)} booked ${when(slot)}.`, `/consultations/${id}`),
+    Wait.deleteOne({ doctor: doctorId, patient: patientId, date: slot.date }),
+    Referral.updateMany({ patient: patientId, to: doctorId, status: 'sent' }, { $set: { status: 'booked', visit: id } }),
   ]);
+  await checkWaits(doctorId, [slot.date]);
   return shown;
 }
 
@@ -97,9 +99,10 @@ export async function changeVisit(session: Session, id: string, body: Body) {
   const current = visit(row, session.id, new Set());
   const state = visitState(current, now);
   const doctorId = current.doctor.id, patientId = current.patient.id;
-  const other = session.role === 'patient' ? doctorId : patientId;
-  const me = session.role === 'patient' ? `${session.first} ${session.last}` : `Dr. ${session.last}`;
-  const doctorOnly = () => { if (session.role !== 'doctor') throw new HttpError(403, 'Only the doctor can do that.'); };
+  const isDoctor = session.role === 'doctor', other = isDoctor ? patientId : doctorId, page = isDoctor ? '/appointments' : `/consultations/${id}`;
+  const me = isDoctor ? `Dr. ${session.last}` : name(session);
+  const whose = current.patient.id && row.patient?.guardian ? `${current.patient.first}’s` : isDoctor ? 'your' : 'the';
+  const doctorOnly = () => { if (!isDoctor) throw new HttpError(403, 'Only the doctor can do that.'); };
   const open = () => { if (state !== 'upcoming' && state !== 'waiting') throw new HttpError(409, 'This visit can no longer be changed.'); };
   // The status in the filter means a change made a moment ago by the other person is never overwritten.
   const save = async (change: Record<string, unknown>) => {
@@ -109,47 +112,50 @@ export async function changeVisit(session: Session, id: string, body: Body) {
 
   switch (body.action) {
     case 'note':
-      if (session.role !== 'patient') throw new HttpError(403, 'Only the patient can add this note.');
+      if (isDoctor) throw new HttpError(403, 'Only the patient can add this note.');
       open();
       await save({ $set: { notes: text(body, 'note', 'Your note', { max: 1000, optional: true }) } });
       break;
     case 'reschedule': {
       open();
       const slot = readSlot(body);
-      await save({ $set: { ...(await claim(doctorId, patientId, slot, now, id)), status: 'scheduled' } });
-      await notify(other, 'Visit moved', `${me} moved your visit to ${when(slot)}.`);
+      await save({ $set: { ...(await claim(doctorId, patientId, slot, now, id)).time, status: 'scheduled' } });
+      await tell(other, 'Visit moved', `${me} moved ${whose} visit to ${when(slot)}.`, page);
+      await checkWaits(doctorId, [current.date, slot.date]);
       break;
     }
     case 'cancel':
       open();
       await save({ $set: { status: 'cancelled', cancelledAt: now, cancelledBy: session.id }, $unset: { doctorSlot: 1, patientSlot: 1 } });
-      await notify(other, 'Visit cancelled', `${me} cancelled the visit on ${when(current)}.`);
+      await tell(other, 'Visit cancelled', `${me} cancelled ${whose} visit on ${when(current)}.`, isDoctor ? page : '/schedule');
+      await checkWaits(doctorId, [current.date]);
       break;
     case 'restore':
       if (!current.undoUntil || new Date(current.undoUntil) < now) throw new HttpError(409, `A cancelled visit can be brought back for ${UNDO_MINUTES} minutes. Book a new time instead.`);
-      await save({ $set: { ...(await claim(doctorId, patientId, current, now, id)), status: 'scheduled' }, $unset: { cancelledAt: 1, cancelledBy: 1 } });
-      await notify(other, 'Visit is back on', `${me} kept the visit on ${when(current)}.`);
+      await save({ $set: { ...(await claim(doctorId, patientId, current, now, id)).time, status: 'scheduled' }, $unset: { cancelledAt: 1, cancelledBy: 1 } });
+      await tell(other, 'Visit is back on', `${me} kept ${whose} visit on ${when(current)}.`, page);
+      await checkWaits(doctorId, [current.date]);
       break;
     case 'start':
       doctorOnly();
       if (state === 'live') break;
       if (state !== 'waiting') throw new HttpError(409, state === 'upcoming' ? 'You can start 10 minutes before the visit.' : 'The time for this visit has passed.');
       await save({ $set: { status: 'in_progress', room: row.room ?? `linkod-${randomUUID()}` } });
-      await notify(patientId, 'Your doctor is ready', `Dr. ${session.last} has started your visit. You can join now.`);
+      await tell(patientId, 'Your doctor is ready', `Dr. ${session.last} has started ${whose} visit. You can join now.`, `/consultations/${id}`);
       break;
     case 'finish':
       doctorOnly();
       if (row.status !== 'in_progress') throw new HttpError(409, 'This visit has not started.');
       if (body.summary) await writeSummary(session, patientId, body, id);
       await save({ $set: { status: 'completed' } });
-      await notify(patientId, 'Visit finished', body.summary ? `Dr. ${session.last}’s notes are in your records.` : `Dr. ${session.last} will add notes to your records.`);
+      await tell(patientId, 'Visit finished', body.summary ? `Dr. ${session.last}’s notes are in ${whose} records.` : `Dr. ${session.last} will add notes to ${whose} records.`, `/records/${id}`);
       break;
     case 'summary':
       doctorOnly();
       if (state !== 'finished') throw new HttpError(409, 'Write the summary after the visit.');
       await writeSummary(session, patientId, body, id);
       if (row.status !== 'completed') await save({ $set: { status: 'completed' } });
-      await notify(patientId, 'Your visit summary is ready', `Dr. ${session.last}’s notes are in your records.`);
+      await notify(patientId, 'records', { title: 'The visit summary is ready', message: `Dr. ${session.last}’s notes are in ${whose} records.`, link: `/records/${id}` });
       break;
     default:
       throw new HttpError(400, 'The request was not valid.');
@@ -160,9 +166,11 @@ export async function changeVisit(session: Session, id: string, body: Body) {
 /** Cancels everything ahead for one person and tells the people they were meeting. */
 export async function cancelAhead(role: 'patient' | 'doctor', id: string, message: string) {
   const ahead = { [role]: id, status: { $in: ACTIVE }, scheduledDate: { $gte: startOfDay(dayKey(new Date())) } };
-  const others = await Appointment.find(ahead).distinct(role === 'patient' ? 'doctor' : 'patient');
+  const rows = await Appointment.find(ahead).select('doctor patient scheduledDate').lean<{ doctor: unknown; patient: unknown; scheduledDate: Date }[]>();
   await Appointment.updateMany(ahead, { $set: { status: 'cancelled', cancelledAt: new Date(0) }, $unset: { doctorSlot: 1, patientSlot: 1 } });
-  await Promise.all(others.map((other) => notify(other, 'Visit cancelled', message)));
+  const others = new Set(rows.map((row) => String(role === 'patient' ? row.doctor : row.patient)));
+  await Promise.all([...others].map((other) => tell(other, 'Visit cancelled', message, role === 'patient' ? '/schedule' : '/appointments')));
+  if (role === 'patient') for (const row of rows) await checkWaits(String(row.doctor), [dayKey(row.scheduledDate)]);
 }
 
 export function readNote(value: unknown) {
@@ -187,9 +195,18 @@ export function readMedicines(value: unknown) {
     };
   });
 }
+/** Stops a prescription that shares a word with a listed allergy, until the doctor says they checked it. */
+export async function checkAllergies(patientId: string, medicines: ReturnType<typeof readMedicines>, checked: unknown) {
+  const { allergies = [] } = await Patient.findById(patientId).select('allergies').lean<{ allergies?: string[] }>() ?? {};
+  return medicines.map((medicine) => {
+    const found = allergyMatches(medicine.name, allergies);
+    if (found.length && checked !== true) throw new HttpError(409, `${medicine.name} matches a listed allergy: ${found.join(', ')}. Change it, or tick the box to say you checked.`);
+    return { ...medicine, allergyChecked: found.length > 0 };
+  });
+}
 async function writeSummary(session: Session, patientId: string, body: Body, appointment: string) {
   const summary = readNote(body.summary);
-  const medications = body.medicines ? readMedicines(body.medicines) : [];
+  const medications = body.medicines ? await checkAllergies(patientId, readMedicines(body.medicines), body.allergyChecked) : [];
   if (await ClinicalNote.exists({ appointment })) throw new HttpError(409, 'This visit already has a summary.');
   const owner = { appointment, doctor: session.id, patient: patientId };
   await ClinicalNote.create({ ...owner, ...summary });
