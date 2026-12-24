@@ -6,5 +6,5 @@ export default async function Layout({ children }: { children: React.ReactNode }
   const session = await getSession();
   if (!session) redirect('/auth/login');
   if (session.role !== 'patient') redirect(`/${session.role}/dashboard`);
-  return <Shell role="patient">{children}</Shell>;
+  return <Shell role="patient" look={session.look}>{children}</Shell>;
 }

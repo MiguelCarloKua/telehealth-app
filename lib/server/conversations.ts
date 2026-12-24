@@ -5,7 +5,7 @@ import { HttpError, objectId } from './http';
 import type { Session } from './session';
 
 export interface StoredMessage { role: 'user' | 'assistant'; content: string; kind?: AiMessage['kind']; doctor?: Types.ObjectId | null; matched?: string[]; offline?: boolean }
-export interface Conversation { _id: Types.ObjectId; title: string; messages: StoredMessage[] }
+export interface Conversation { _id: Types.ObjectId; about?: Types.ObjectId | null; title: string; messages: StoredMessage[] }
 
 export async function ownConversation(session: Session, id: unknown) {
   const row = await AIConversation.findOne({ _id: objectId(id, 'chat'), patient: session.id }).lean<Conversation>();

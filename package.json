@@ -8,9 +8,10 @@
     "start": "next start",
     "lint": "eslint",
     "test": "node --test tests/rules.test.ts",
-    "test:api": "node --env-file=.env.local --test tests/api.test.ts",
+    "test:api": "node --env-file=.env.local --test --test-concurrency=1 tests/api.test.ts tests/features.test.ts",
     "seed": "node --env-file=.env.local scripts/seed.mjs",
-    "admin": "node --env-file=.env.local scripts/admin.mjs"
+    "admin": "node --env-file=.env.local scripts/admin.mjs",
+    "remind": "node --env-file=.env.local scripts/remind.mjs"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

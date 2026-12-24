@@ -4,5 +4,5 @@ import { Settings } from '@/components/screens/Settings';
 export const metadata: Metadata = { title: 'Settings' };
 
 export default function Page() {
-  return <Settings />;
+  return <Settings role="doctor" section={null} />;
 }

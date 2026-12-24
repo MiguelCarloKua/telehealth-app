@@ -23,6 +23,10 @@ const patientSchema = new mongoose.Schema(
     allergies: [String],
     medicalHistory: [String],
     area: { type: String, default: null }, // a name from lib/areas.ts, chosen by the patient
+    savedDoctors: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Doctor' }],
+    // Set for a family member. They have no login of their own: this person books for them and reads their records.
+    guardian: { type: mongoose.Schema.Types.ObjectId, ref: 'Patient', default: null, index: true },
+    relation: { type: String, enum: ['child', 'parent', 'other', null], default: null },
     doctors: [
       {
         type: mongoose.Schema.Types.ObjectId,

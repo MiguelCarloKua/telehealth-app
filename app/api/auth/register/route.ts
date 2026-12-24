@@ -1,13 +1,15 @@
-import bcrypt from 'bcryptjs';
+import { after } from 'next/server';
 import connectDB from '@/lib/db';
 import { Doctor } from '@/lib/models/Doctor';
 import { Patient } from '@/lib/models/Patient';
 import { User } from '@/lib/models/User';
-import { readLicense, tellAdmins } from '@/lib/server/approval';
+import { readExpiry, readLicense, tellAdmins } from '@/lib/server/approval';
+import { readBirthday, readGender } from '@/lib/server/basics';
+import { sendConfirm } from '@/lib/server/emails';
 import { HttpError, image, readBody, route, text } from '@/lib/server/http';
 import { address, limit } from '@/lib/server/limit';
+import { newPassword } from '@/lib/server/password';
 import { startSession } from '@/lib/server/session';
-import { dayKey, isDayKey } from '@/lib/time';
 import { passwordProblem } from '@/lib/password';
 
 export const POST = route(async (request) => {
@@ -27,20 +29,20 @@ export const POST = route(async (request) => {
   await limit(`register|${address(request)}`, 20, 60, 'Too many new accounts from here. Try again in an hour.');
   const taken = await User.findOne({ $or: [{ email: account.email }, { phoneNumber: account.phoneNumber }] }).select('email').lean<{ email: string }>();
   if (taken) throw new HttpError(409, taken.email === account.email ? 'That email already has an account. Log in instead.' : 'That phone number already has an account.');
-  const password = await bcrypt.hash(body.password as string, 10);
+  const password = await newPassword(body.password);
 
   let user;
   if (body.role === 'doctor') {
     const licenseNumber = readLicense(body);
     if (await Doctor.exists({ licenseNumber })) throw new HttpError(409, 'That license number already has an account.');
-    user = await Doctor.create({ ...account, password, role: 'doctor', approval: 'waiting', licenseNumber, specialty: text(body, 'specialty', 'Your specialty', name), experience: 0 });
+    user = await Doctor.create({ ...account, password, role: 'doctor', approval: 'waiting', licenseNumber, licenseExpires: readExpiry(body.expires), specialty: text(body, 'specialty', 'Your specialty', name), experience: 0 });
     await tellAdmins(`Dr. ${account.firstname} ${account.lastname}`);
   } else if (body.role === 'patient') {
-    if (!isDayKey(body.birthday) || body.birthday > dayKey(new Date()) || body.birthday < '1900-01-01') throw new HttpError(400, 'Check your date of birth.');
-    if (!['male', 'female', 'other'].includes(body.gender as string)) throw new HttpError(400, 'Choose a gender.');
-    user = await Patient.create({ ...account, password, role: 'patient', dateOfBirth: new Date(`${body.birthday}T00:00:00Z`), gender: body.gender });
+    user = await Patient.create({ ...account, password, role: 'patient', dateOfBirth: readBirthday(body.birthday), gender: readGender(body.gender) });
   } else throw new HttpError(400, 'Choose patient or doctor.');
 
-  await startSession(String(user._id));
+  const id = String(user._id);
+  after(() => sendConfirm(id, account.email));
+  await startSession(id);
   return { role: user.role };
 });

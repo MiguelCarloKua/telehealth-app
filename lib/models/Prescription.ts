@@ -37,6 +37,12 @@ const prescriptionSchema = new mongoose.Schema(
           required: true,
         },
         instructions: String,
+        // Kept by the patient
+        parts: { type: [String], default: undefined }, // when they take it. Not set means a guess from `frequency`.
+        remind: { type: Boolean, default: true },
+        ended: { type: String, default: null }, // the day they stopped, or the day a refill took over
+        refilled: { type: Boolean, default: false },
+        allergyChecked: { type: Boolean, default: false }, // the doctor prescribed it after a warning
       },
     ],
     issuedDate: {

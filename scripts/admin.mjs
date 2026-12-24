@@ -18,10 +18,12 @@ if (!found && (!firstname || !lastname)) stop('Add a first and last name: npm ru
 
 const plain = `${randomBytes(12).toString('base64url')}7a`;
 const password = await bcrypt.hash(plain, 10), now = new Date();
-if (found) await users.updateOne({ _id: found._id }, { $set: { password, sessionToken: null, updatedAt: now } });
+// A new password logs out every device, and turns off two-step login in case the phone is gone.
+if (found) await mongoose.connection.collection('sessions').deleteMany({ user: found._id });
+if (found) await users.updateOne({ _id: found._id }, { $set: { password, updatedAt: now }, $unset: { twoStep: 1, recoveryCodes: 1, sessionToken: 1 } });
 else {
   const _id = new mongoose.Types.ObjectId();
-  await users.insertOne({ _id, firstname, lastname, email, phoneNumber: `admin-${_id}`, role: 'admin', password, profileImage: null, face: null, closedAt: null, sessionToken: null, createdAt: now, updatedAt: now });
+  await users.insertOne({ _id, firstname, lastname, email, phoneNumber: `admin-${_id}`, role: 'admin', password, profileImage: null, face: null, closedAt: null, createdAt: now, updatedAt: now });
 }
 console.log(`${found ? 'New password for' : 'Admin made:'} ${email}\nPassword: ${plain}\nIt is shown only this once. Log in and change it under Settings.`);
 await mongoose.disconnect();

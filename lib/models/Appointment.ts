@@ -27,6 +27,8 @@ const appointmentSchema = new mongoose.Schema(
     joinURL: String, // older visits; no longer used
     // Random, so a call can't be found by guessing. Only ever sent to the two people in the visit.
     room: { type: String, select: false },
+    fee: { type: Number, default: null }, // the doctor's fee when it was booked
+    timeSetAt: Date, // when this time was picked, so nobody is reminded of something they just did
     cancelledAt: Date,
     cancelledBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     // Set while the visit holds its time. The unique indexes stop two people taking the same slot at once.

@@ -28,8 +28,8 @@ const userSchema = new mongoose.Schema(
     },
     phoneNumber: {
       type: String,
-      required: true, 
-      unique: true, // <-- Added unique constraint
+      required: true,
+      unique: true,
     },
     role: {
       type: String,
@@ -43,12 +43,11 @@ const userSchema = new mongoose.Schema(
     // A drawn portrait, used by the sample accounts instead of photos of real people
     face: { type: mongoose.Schema.Types.Mixed, default: null },
     closedAt: { type: Date, default: null },
-    // SHA-256 of the login cookie, never the cookie itself
-    sessionToken: {
-      type: String,
-      default: null,
-      select: false,
-    },
+    emailConfirmedAt: { type: Date, default: null }, // accounts from before this existed count as not confirmed
+    prefs: { type: mongoose.Schema.Types.Mixed, default: undefined }, // only what was changed. lib/settings.ts fills in the rest.
+    // Second login step. The secret is encrypted with APP_SECRET, and `step` stops a code from working twice.
+    twoStep: { type: { _id: false, secret: String, step: { type: Number, default: 0 }, since: Date, draft: String }, default: undefined, select: false },
+    recoveryCodes: { type: [String], default: undefined, select: false }, // SHA-256 of each unused code
   },
   { timestamps: true, discriminatorKey: 'role' }
 );

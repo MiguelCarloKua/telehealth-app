@@ -17,10 +17,9 @@ const consultationMessageSchema = new mongoose.Schema(
       enum: ['doctor', 'patient'],
       required: true,
     },
-    message: {
-      type: String,
-      required: true,
-    },
+    message: { type: String, default: '' },
+    file: { type: mongoose.Schema.Types.ObjectId, ref: 'PatientFileItem', default: null },
+    fileName: { type: String, default: '' },
   },
   { timestamps: true }
 );

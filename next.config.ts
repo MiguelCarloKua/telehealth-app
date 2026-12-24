@@ -17,6 +17,8 @@ const nextConfig: NextConfig = {
         { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' }, { key: 'Permissions-Policy', value: `camera=(self "${video}"), microphone=(self "${video}"), display-capture=(self "${video}"), geolocation=()` },
         { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },
       ] },
+      // A file someone uploaded may only show itself. This replaces the rule above, and wins over anything the route sends.
+      { source: '/api/documents/(.*)', headers: [{ key: 'Content-Security-Policy', value: "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; object-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'" }] },
       // Health data must never be kept by a browser or a proxy.
       { source: '/api/(.*)', headers: [{ key: 'Cache-Control', value: 'no-store' }] },
     ];

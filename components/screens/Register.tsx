@@ -9,7 +9,7 @@ import { api, useAction } from '@/lib/client';
 import { PASSWORD_RULE } from '@/lib/password';
 import { SPECIALTIES } from '@/lib/specialties';
 
-const EMPTY = { first: '', last: '', email: '', phone: '', password: '', birthday: '', gender: '', specialty: '', license: '' };
+const EMPTY = { first: '', last: '', email: '', phone: '', password: '', birthday: '', gender: '', specialty: '', license: '', expires: '' };
 export function Register() {
   const [role, setRole] = useState<'patient' | 'doctor'>('patient');
   const [form, setForm] = useState(EMPTY);
@@ -19,7 +19,7 @@ export function Register() {
     <Field label={label} hint={hint}>{(id) => <input id={id} required className="field" value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} {...props} />}</Field>;
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
-    run(async () => { await api('/auth/register', 'POST', { ...form, role, image }); window.location.assign(role === 'doctor' ? '/doctor/dashboard' : '/patient/onboarding'); });
+    run(async () => { await api('/auth/register', 'POST', { ...form, expires: form.expires || undefined, role, image }); window.location.assign(role === 'doctor' ? '/doctor/dashboard' : '/patient/onboarding'); });
   };
   return (
     <form onSubmit={submit} className="grid gap-5">
@@ -34,7 +34,7 @@ export function Register() {
           <Field label="Gender">{(id) => <select id={id} required className="field" value={form.gender} onChange={(e) => setForm({ ...form, gender: e.target.value })}><option value="">Choose</option><option value="female">Female</option><option value="male">Male</option><option value="other">Other</option></select>}</Field>
         </> : <>
           <Field label="Specialty">{(id) => <select id={id} required className="field" value={form.specialty} onChange={(e) => setForm({ ...form, specialty: e.target.value })}><option value="">Choose</option>{SPECIALTIES.map((name) => <option key={name}>{name}</option>)}</select>}</Field>
-          {input('license', 'License number', {}, 'We check it before patients can book you.')}
+          {input('license', 'License number', {}, 'We check it before patients can book you.')}{input('expires', 'License valid until', { type: 'date', required: false }, 'Optional. It’s on your PRC card.')}
         </>}
       </div>
       <Field label="Password" hint={PASSWORD_RULE}>{(id) => <PasswordInput id={id} autoComplete="new-password" value={form.password} onChange={(password) => setForm({ ...form, password })} />}</Field>

@@ -1,74 +1,43 @@
 'use client';
 import Link from 'next/link';
 import { useState } from 'react';
-import { AreaSelect } from '@/components/AreaSelect';
 import { BasicsForm } from '@/components/BasicsForm';
-import { PasswordInput } from '@/components/PasswordInput';
-import { PictureInput } from '@/components/PictureInput';
-import { Avatar } from '@/components/people';
-import { refreshMe } from '@/components/Shell';
-import { ThemeChoice } from '@/components/theme';
-import { commaList, Field, Loading, Problem } from '@/components/ui';
-import { api, useAction, useApi } from '@/lib/client';
-import { PASSWORD_RULE } from '@/lib/password';
+import { Icon } from '@/components/icons';
+import { Account } from '@/components/settings/Account';
+import { Appearance } from '@/components/settings/Appearance';
+import { Notifications } from '@/components/settings/Notifications';
+import { Part, type PageProps } from '@/components/settings/parts';
+import { Practice } from '@/components/settings/Practice';
+import { Privacy } from '@/components/settings/Privacy';
+import { Reminders } from '@/components/settings/Reminders';
+import { Security } from '@/components/settings/Security';
+import { Loading, Saved } from '@/components/ui';
+import { useApi } from '@/lib/client';
+import { settingPages, type Section } from '@/lib/setting-pages';
+import type { Role } from '@/lib/settings';
 import type { Me } from '@/lib/types';
 
-const Part = ({ title, children }: { title: string; children: React.ReactNode }) => <section className="grid gap-x-12 gap-y-4 border-t-3 border-ink py-8 md:grid-cols-[220px_minmax(0,1fr)]"><h2 className="sub">{title}</h2><div className="min-w-0 max-w-2xl">{children}</div></section>;
-const Saved = ({ on }: { on: boolean }) => <span role="status" className="font-bold">{on && 'Saved'}</span>;
+function Health({ me, reload }: PageProps) {
+  const [saved, setSaved] = useState(false);
+  return <><Part title="Health basics" about="Your doctors see these before you talk."><div onChange={() => setSaved(false)}><BasicsForm me={me} label="Save" saved={() => { setSaved(true); reload(); }} /></div><div className="mt-3 min-h-6"><Saved on={saved} /></div></Part>
+    <Part title="Family" about="Each person you look after has their own health basics."><Link href="/patient/family" className="btn btn-sec">Go to family</Link></Part></>;
+}
+const PAGE: Record<Section, (props: PageProps) => React.ReactNode> = { account: Account, health: Health, practice: Practice, notifications: Notifications, reminders: Reminders, privacy: Privacy, security: Security, appearance: Appearance };
 
-function Account({ me }: { me: Me }) {
-  const [last, setLast] = useState(me.last), [phone, setPhone] = useState(me.phone), [image, setImage] = useState(me.image), [saved, setSaved] = useState(false);
-  const { busy, error, run } = useAction(), checked = me.approval === 'approved';
-  return (
-    <form className="grid gap-5" onChange={() => setSaved(false)} onSubmit={(event) => { event.preventDefault(); run(async () => { await api('/me', 'PATCH', { ...(me.role === 'patient' ? { last } : {}), phone, ...(image !== me.image ? { image } : {}) }); refreshMe(); setSaved(true); }); }}>
-      <PictureInput has={!!image} onChange={setImage} preview={<Avatar person={{ ...me, image }} size={84} doctor={me.role === 'doctor'} />} />
-      <div className="grid gap-5 sm:grid-cols-2"><Field label="First name">{(id) => <input id={id} className="field" disabled value={me.first} />}</Field><Field label="Last name" hint={checked ? 'Checked with your license, so it can’t be changed' : undefined}>{(id) => <input id={id} className="field" required disabled={me.role === 'doctor'} maxLength={80} value={last} onChange={(e) => setLast(e.target.value)} />}</Field><Field label="Email">{(id) => <input id={id} className="field" disabled value={me.email} />}</Field><Field label="Phone number">{(id) => <input id={id} type="tel" className="field" required value={phone} onChange={(e) => setPhone(e.target.value)} />}</Field></div>
-      <Problem>{error}</Problem><div className="flex items-center gap-4"><button className="btn btn-pri" disabled={busy}>Save</button><Saved on={saved} /></div>
-    </form>
-  );
-}
-function Practice({ me }: { me: Me }) {
-  const [form, setForm] = useState({ years: String(me.years), bio: me.bio, treats: me.treats.join(', '), area: me.area ?? '' }), [saved, setSaved] = useState(false);
-  const { busy, error, run } = useAction();
-  const set = (key: keyof typeof form) => (event: { target: { value: string } }) => setForm({ ...form, [key]: event.target.value });
-  return (
-    <form className="grid gap-5" onChange={() => setSaved(false)} onSubmit={(event) => { event.preventDefault(); run(async () => { await api('/me', 'PATCH', { ...form, area: form.area || undefined, treats: commaList(form.treats) }); setSaved(true); }); }}>
-      <div className="grid gap-5 sm:grid-cols-2"><Field label="Specialty">{(id) => <input id={id} className="field" disabled value={me.specialty} />}</Field><Field label="Years of experience">{(id) => <input id={id} type="number" min={0} max={80} required className="field" value={form.years} onChange={set('years')} />}</Field>
-        <Field label="Clinic area">{(id) => <AreaSelect id={id} value={form.area} onChange={(area) => { setForm({ ...form, area }); setSaved(false); }} />}</Field><Field label="License number">{(id) => <input id={id} className="field" disabled value={me.license} />}</Field></div>
-      <Field label="What you treat" hint="Put a comma between them. MedAI and patients find you by these words.">{(id) => <input id={id} className="field" value={form.treats} onChange={set('treats')} />}</Field>
-      <Field label="About you">{(id) => <textarea id={id} rows={3} maxLength={1000} className="field" value={form.bio} onChange={set('bio')} />}</Field>
-      <Problem>{error}</Problem><div className="flex items-center gap-4"><button className="btn btn-pri" disabled={busy}>Save</button><Saved on={saved} /></div>
-    </form>
-  );
-}
-function Password() {
-  const [password, setPassword] = useState(''), [newPassword, setNew] = useState(''), [saved, setSaved] = useState(false);
-  const { busy, error, run } = useAction();
-  return (
-    <form className="grid gap-5" onSubmit={(event) => { event.preventDefault(); setSaved(false); run(async () => { await api('/me', 'PATCH', { password, newPassword }); setPassword(''); setNew(''); setSaved(true); }); }}>
-      <div className="grid gap-5 sm:grid-cols-2"><Field label="Current password">{(id) => <PasswordInput id={id} autoComplete="current-password" value={password} onChange={setPassword} />}</Field><Field label="New password" hint={PASSWORD_RULE}>{(id) => <PasswordInput id={id} autoComplete="new-password" value={newPassword} onChange={setNew} />}</Field></div>
-      <Problem>{error}</Problem><div className="flex items-center gap-4"><button className="btn btn-pri" disabled={busy}>Change password</button><Saved on={saved} /></div>
-    </form>
-  );
-}
-function Close({ doctor }: { doctor: boolean }) {
-  const [open, setOpen] = useState(false), [password, setPassword] = useState('');
-  const { busy, error, run } = useAction();
-  return <>
-    <p>{doctor ? 'Your upcoming visits are cancelled and your profile is removed. Patients keep the notes you wrote, with your name on them.' : 'Your visits, records, prescriptions and chats are deleted for good.'}</p>
-    {!open ? <button type="button" className="btn btn-sec mt-4" onClick={() => setOpen(true)}>Delete my account</button> : <form className="mt-4 grid max-w-sm gap-4" onSubmit={(event) => { event.preventDefault(); run(async () => { await api('/me', 'DELETE', { password }); window.location.assign('/'); }); }}><Field label="Your password, to confirm">{(id) => <PasswordInput id={id} autoComplete="current-password" value={password} onChange={setPassword} />}</Field><Problem>{error}</Problem><div className="flex flex-wrap gap-3"><button type="button" className="btn btn-pri" onClick={() => setOpen(false)}>Keep my account</button><button className="btn btn-bad" disabled={busy}>Delete for good</button></div></form>}
-  </>;
-}
-export function Settings() {
+/** On a phone the list and each section are separate pages. On a wide screen they sit side by side. */
+export function Settings({ role, section }: { role: Role; section: Section | null }) {
   const { data: me, error, reload } = useApi<Me>('/me');
-  const [basics, setBasics] = useState(false);
-  if (!me) return <Loading error={error} retry={reload} />;
-  const doctor = me.role === 'doctor';
-  if (me.role === 'admin') return <div className="wrap pb-16 pt-9"><h1 className="title mb-8">Settings</h1><Part title="Password"><Password /></Part><Part title="Colors"><ThemeChoice /></Part></div>;
+  const pages = settingPages(role), open = section ?? pages[0].section, name = pages.find((page) => page.section === open)!.name;
+  const Page = PAGE[open];
   return (
-    <div className="wrap pb-16 pt-9"><h1 className="title mb-8">Settings</h1>
-      <Part title="Your details"><Account me={me} /></Part>
-      {doctor ? <Part title="Your practice">{me.approval !== 'approved' && <p className="mb-5">To correct your name, specialty or license, go to <Link href="/doctor/dashboard" className="font-bold text-link underline">your home page</Link>.</p>}<Practice me={me} /></Part> : <Part title="Health basics"><div onChange={() => setBasics(false)}><BasicsForm me={me} label="Save" saved={() => setBasics(true)} /></div><Saved on={basics} /></Part>}
-      <Part title="Password"><Password /></Part><Part title="Colors"><ThemeChoice /></Part><Part title="Delete account"><Close doctor={doctor} /></Part></div>
+    <div className="wrap pb-16 pt-9">
+      <h1 className={`title ${section ? 'max-lg:sr-only' : ''}`}>Settings</h1>
+      {section && <Link href={`/${role}/settings`} className="link -mt-3 mb-2 gap-2 lg:!hidden"><Icon name="back" size={20} />All settings</Link>}
+      <div className="mt-8 grid gap-x-16 max-lg:mt-4 lg:grid-cols-[290px_minmax(0,1fr)]">
+        <nav aria-label="Settings" className={section ? 'max-lg:hidden' : ''}><ul className="grid gap-1 max-lg:gap-0">{pages.map((page) => (
+          <li key={page.section}><Link href={`/${role}/settings/${page.section}`} aria-current={page.section === open ? 'page' : undefined} className={`flex items-center justify-between gap-3 py-3.5 max-lg:border-b max-lg:border-line lg:rounded-2xl lg:px-4 lg:py-2.5 lg:hover:bg-wash ${page.section === open ? 'lg:bg-wash' : ''}`}><span><b className="block text-lg leading-snug">{page.name}</b><span className="block text-base text-mute">{page.about}</span></span><span className="rotate-180 text-mute lg:hidden"><Icon name="back" size={20} /></span></Link></li>))}</ul></nav>
+        <div className={`min-w-0 max-w-3xl ${section ? '' : 'max-lg:hidden'}`}><h2 className="sr-only">{name}</h2>{me ? <Page key={open} me={me} reload={reload} /> : <Loading error={error} retry={reload} />}</div>
+      </div>
+    </div>
   );
 }
