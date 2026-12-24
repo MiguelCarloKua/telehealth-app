@@ -13,6 +13,7 @@ import { mailReady } from '@/lib/server/mail';
 import { notify } from '@/lib/server/notify';
 import { checkPassword, newPassword } from '@/lib/server/password';
 import { endAllSessions, endSession, requireAccount, startSession } from '@/lib/server/session';
+import { dropTokens } from '@/lib/server/tokens';
 import { person, type UserRow } from '@/lib/server/shape';
 import { twoStepState } from '@/lib/server/twostep';
 import { checkWaits } from '@/lib/server/waitlist';
@@ -68,6 +69,7 @@ export const PATCH = route(async (request) => {
   const changed = async () => { // logs out every other device
     if (!change.password) return;
     await endAllSessions(session.id);
+    await dropTokens(session.id); // or a link asked for earlier could still move the account to another email
     await startSession(session.id);
     await notify(session.id, 'security', { title: 'Your password was changed', message: 'Every other device was logged out. If this wasn’t you, use “Forgot your password?” on the login page right away.', link: '/settings/security' });
   };

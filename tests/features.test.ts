@@ -189,6 +189,15 @@ test('emails are confirmed by link, and changing one needs the password and the 
   assert.equal(taken.status, 200, 'it doesn’t say that the address is taken');
   assert.ok(await mailTo('ligaya@linkod.example', /already have an account/));
 });
+test('changing the password cancels links that were asked for before it', async () => {
+  const { who, email } = await signUp(), other = `n${stamp()}@linkod.example`;
+  assert.equal((await who.post('/api/me/email', { email: other, password: 'secret-123' })).status, 200);
+  const token = tokenIn(await mailTo(other, /confirm your email/));
+  assert.ok(token);
+  assert.equal((await who.patch('/api/me', { password: 'secret-123', newPassword: 'secret-456' })).status, 200);
+  assert.equal((await nobody.post('/api/auth/confirm', { token })).status, 400, 'someone who got in earlier can’t finish moving the account to their own email');
+  assert.equal((await who.get('/api/me')).data.email, email);
+});
 test('two-step login asks for a code, and each code works once', async () => {
   const { who, email } = await signUp(), change = (body: Json) => who.post('/api/me/two-step', body), ask = () => new Client();
   assert.equal((await change({ action: 'start', password: 'wrong' })).status, 400);
