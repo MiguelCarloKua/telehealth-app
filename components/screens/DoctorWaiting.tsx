@@ -19,7 +19,7 @@ export function DoctorWaiting() {
   return (
     <div className="wrap grid gap-12 pb-16 pt-9 [&>*]:min-w-0">
       <section className="on panel flex flex-wrap items-center gap-x-14 gap-y-10 p-[clamp(26px,4.5vw,56px)]">
-        <div className="min-w-0 flex-[999_1_min(100%,440px)]" role="status"><h1 className="text-[clamp(36px,4.6vw,60px)] leading-none">{declined ? 'You weren’t approved' : 'We’re checking your license'}</h1>
+        <div className="min-w-0 flex-[999_1_min(100%,440px)]" role="status"><h1 className="text-[clamp(2.25rem,4.6vw,3.75rem)] leading-none">{declined ? 'You weren’t approved' : 'We’re checking your license'}</h1>
           {declined ? <>{me.approvalNote && <p className="mt-5 text-xl">“{me.approvalNote}”</p>}<p className="mt-4 max-w-[34em] text-xl text-soft">Patients can’t find or book you. Correct your details below and send them again.</p></>
             : <p className="mt-5 max-w-[34em] text-xl text-soft">Patients can find and book you once it’s approved. This page changes by itself when that happens.</p>}</div>
         <div className="mx-auto flex-[1_1_280px]"><Pair patient={LIGAYA} doctor={me} size={104} joined={false} /></div>

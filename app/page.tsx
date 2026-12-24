@@ -19,7 +19,7 @@ export default function Landing() {
       <div className="on overflow-hidden bg-[#1e40af] text-white">
         <header className="wrap flex items-center justify-between gap-4 py-4"><Logo light /><Link href="/auth/login" className="btn btn-sec !border-white/60">Log in</Link></header>
         <div className="wrap grid items-end gap-x-12 pt-[clamp(28px,5vw,70px)] md:grid-cols-[minmax(0,4fr)_minmax(0,5fr)]">
-          <h1 className="text-[clamp(44px,8.2vw,116px)] font-bold leading-[.98] tracking-[-.02em] md:col-span-2">Say what hurts. <span className="block">See the right doctor.</span></h1>
+          <h1 className="text-[clamp(2.75rem,8.2vw,7.25rem)] font-bold leading-[.98] tracking-[-.02em] md:col-span-2">Say what hurts. <span className="block">See the right doctor.</span></h1>
           <div className="pb-12 pt-8"><p className="max-w-[26em] text-xl">LinKod finds a doctor near you who treats what you’re feeling, books the visit, and keeps what the doctor wrote.</p><div className="mt-6 flex flex-wrap gap-3"><Link href="/auth/register" className="btn btn-go">Find a doctor</Link><a href="#how" className="btn btn-sec !border-white/60">See how it matches you</a></div></div>
           <svg role="img" aria-label="A patient and a doctor joined by a line" viewBox="0 8 210 92" className="mt-8 block w-full self-end">
             <rect className="line-draw" x="70" y="88" width="70" height="5" fill="#ffbe2e" style={{ transformBox: 'fill-box' }} />
@@ -32,7 +32,7 @@ export default function Landing() {
         <ol>{STEPS.map(({ title, text, picture }, i) => (
           <li key={title} className="flex gap-[clamp(16px,3vw,44px)]">
             <div className="relative w-14 shrink-0"><span className={`absolute left-6 top-0 w-2 bg-[#1e40af] dark:bg-rim ${i === 2 ? 'h-7' : 'bottom-0'}`} /><span className={`head relative grid h-14 w-14 place-items-center rounded-2xl text-2xl font-bold ${i ? 'bg-[#1e40af] text-white' : 'bg-gold text-navy'}`}>{i + 1}</span></div>
-            <div className={`grid min-w-0 flex-1 gap-x-14 gap-y-6 md:grid-cols-[minmax(0,4fr)_minmax(0,5fr)] ${i === 2 ? '' : 'pb-[clamp(48px,7vw,88px)]'}`}><div><h3 className="head mb-2.5 mt-1.5 text-[clamp(28px,3vw,38px)] font-semibold">{title}</h3><p className="text-[19px] text-mute">{text}</p></div>{picture}</div>
+            <div className={`grid min-w-0 flex-1 gap-x-14 gap-y-6 md:grid-cols-[minmax(0,4fr)_minmax(0,5fr)] ${i === 2 ? '' : 'pb-[clamp(48px,7vw,88px)]'}`}><div><h3 className="head mb-2.5 mt-1.5 text-[clamp(1.75rem,3vw,2.375rem)] font-semibold">{title}</h3><p className="text-[1.1875rem] text-mute">{text}</p></div>{picture}</div>
           </li>))}</ol>
       </main>
       <section className="on bg-navy text-white"><div className="wrap grid items-center gap-x-16 gap-y-10 py-[clamp(56px,7vw,96px)] md:grid-cols-2">
